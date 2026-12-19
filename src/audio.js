@@ -40,5 +40,6 @@ export const sfx = {
   cleared() { [392, 523, 659].forEach((f, i) => tone(f, i * .09, .3, 'triangle', .18)); },
   win() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * .11, .32, 'triangle', .2)); },
   lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, i * .18, .4, 'sawtooth', .08)); },
+  coin() { if (!ctx || gap('coin', .05)) return; tone(1200, 0, .07, 'square', .05); tone(1650, .06, .12, 'square', .05); },
   click() { tone(700, 0, .05, 'sine', .12); },
 };

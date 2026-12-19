@@ -7,24 +7,35 @@ p.on('pageerror', e => errs.push(e.message));
 await p.goto(`http://localhost:${PORT}/index.html#test`); await p.waitForFunction(() => window.__rf, null, { timeout: 120000 });
 const ok = (c, m) => console.log((c ? 'ok  ' : 'FAIL') + ' ' + m);
 await p.click('#newB'); await p.waitForTimeout(200);
-ok(await p.evaluate(() => __rf.run && __rf.run.phase === 'forge' && !!__rf.run.offer), 'new run starts in the forge with an offer');
-await p.click('.card[data-i="1"]'); await p.waitForTimeout(150);
-ok(await p.evaluate(() => !__rf.run.offer && __rf.run.bench.filter(Boolean).length === 2), 'picked card goes to the bench');
+ok(await p.evaluate(() => __rf.run && __rf.run.phase === 'forge' && __rf.run.shop.length === 4), 'new run starts in the forge with a shop');
+await p.evaluate(() => { __rf.run.gold = 60; });
+const g0 = await p.evaluate(() => __rf.run.gold); await p.click('.card[data-i="1"]'); await p.waitForTimeout(150);
+ok(await p.evaluate(g => __rf.run.shop[1].sold && __rf.run.gold === g - __rf.run.shop[1].price && __rf.run.bench.filter(Boolean).length === 1, g0), 'buying a card pays gold and puts it on the bench');
+const s0 = await p.evaluate(() => JSON.stringify(__rf.run.shop)); await p.click('#rerollB'); await p.waitForTimeout(100);
+ok(await p.evaluate(s => JSON.stringify(__rf.run.shop) !== s && __rf.run.rr === 2, s0), 'reroll makes a new shop and costs more next time');
+await p.evaluate(() => { __rf.run.bench[0] = { id: 900, t: 'scope', l: 1, r: 0 }; __rf.layout(); });
 async function drag(from, to, dx = 0, dy = 0) { const a = await p.locator(from).boundingBox(), c = await p.locator(to).boundingBox(); await p.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await p.mouse.down(); await p.mouse.move(a.x + a.width / 2 + 10, a.y + a.height / 2 - 10, { steps: 3 }); await p.mouse.move(c.x + c.width / 2 + dx, c.y + c.height / 2 + dy, { steps: 10 }); await p.mouse.up(); await p.waitForTimeout(150); }
 // place the scope (bench slot 0) on an empty cell (row 3, col 5)
 const n0 = await p.evaluate(() => __rf.run.grid.length);
 await drag('.slot[data-i="0"] .part', '#grid .cell:nth-child(24)');
 ok(await p.evaluate(n => __rf.run.grid.length === n + 1, n0), 'drag from bench to an empty cell places the part');
 // merge: give a Bow Limbs I to the bench and drop it on the grid's Bow Limbs I
-await p.evaluate(() => { __rf.run.bench[4] = { id: 999, t: 'limbs', l: 1 }; __rf.layout(); });
+await p.evaluate(() => { __rf.run.bench[4] = { id: 999, t: 'limbs', l: 1, r: 0 }; __rf.layout(); });
 const lid = await p.evaluate(() => __rf.run.grid.find(q => q.t === 'limbs').id);
 await drag('.slot[data-i="4"] .part', `#grid .part[data-id="${lid}"]`);
 ok(await p.evaluate(() => __rf.run.grid.find(q => q.t === 'limbs').l === 2 && !__rf.run.bench[4]), 'dropping on the same part merges to level II');
-// scrap
-const nb = await p.evaluate(() => __rf.run.bench.filter(Boolean).length);
-if (nb) { const i = await p.evaluate(() => __rf.run.bench.findIndex(Boolean)); await drag(`.slot[data-i="${i}"] .part`, '#bin'); ok(await p.evaluate(n => __rf.run.bench.filter(Boolean).length === n - 1, nb), 'dropping on the bin scraps the part'); }
+// rotate: double tap the windlass on the grid
+const w0 = await p.evaluate(() => __rf.run.grid.find(q => q.t === 'windlass').r); const wid = await p.evaluate(() => __rf.run.grid.find(q => q.t === 'windlass').id);
+await p.click(`#grid .part[data-id="${wid}"]`); await p.waitForTimeout(60); await p.click(`#grid .part[data-id="${wid}"]`); await p.waitForTimeout(100);
+ok(await p.evaluate(w => __rf.run.grid.find(q => q.t === 'windlass').r !== w, w0), 'double tap turns a part');
+// combo: put a Gear Train next to the Windlass
+await p.evaluate(() => { const r = __rf.run; const g = { id: 950, t: 'gears', l: 1, r: 0 }; r.bench[3] = g; for (let y = 0; y < r.rows; y++) for (let x = 0; x < r.cols; x++) if (!r.grid.includes(g) && __rf.Gm.fits(r, g, x, y)) { const save = __rf.Gm.place(r, g, x, y); if (!r.combos.includes('clock')) { r.grid = r.grid.filter(q => q !== g); r.bench[3] = g; } } __rf.layout(); });
+ok(await p.evaluate(() => __rf.run.combos.includes('clock') && __rf.meta.found.clock === 1), 'Gear Train touching Windlass makes the Clockwork combo and it goes in the book');
+// scrap sells
+const nb = await p.evaluate(() => __rf.run.bench.filter(Boolean).length), gb = await p.evaluate(() => __rf.run.gold);
+if (nb) { const i = await p.evaluate(() => __rf.run.bench.findIndex(Boolean)); await drag(`.slot[data-i="${i}"] .part`, '#bin'); ok(await p.evaluate(([n, g]) => __rf.run.bench.filter(Boolean).length === n - 1 && __rf.run.gold > g, [nb, gb]), 'dropping on the bin sells the part'); }
 // start the wave
-await p.click('#go'); await p.evaluate(() => __rf.tick(8));
+await p.click('#goB'); await p.evaluate(() => __rf.tick(8));
 ok(await p.evaluate(() => __rf.run.phase === 'fight' && __rf.run.foes.length > 0 && __rf.run.kills >= 0), 'wave runs with skeletons');
 // Runeshot: charge it, tap the button, tap the path
 await p.evaluate(() => { __rf.run.special = 1; }); await p.evaluate(() => __rf.tick(.05)); await p.click('#shot');
@@ -40,5 +51,12 @@ const g1 = await p.evaluate(() => JSON.stringify(__rf.run.grid));
 await p.reload(); await p.waitForFunction(() => window.__rf, null, { timeout: 120000 });
 await p.click('#contB'); await p.waitForTimeout(200);
 ok(await p.evaluate(g => __rf.run.wave === 2 && JSON.stringify(__rf.run.grid) === g, g1), 'Continue restores wave 2 and the grid');
+// endless after a win, Workshop purchase
+await p.evaluate(() => { __rf.run.wave = 10; __rf.run.phase = 'won'; __rf.run.ev.push({ e: 'won' }); __rf.tick(.05); }); await p.waitForTimeout(1500);
+ok(await p.isVisible('#endlessB'), 'victory offers endless'); await p.click('#endlessB'); await p.waitForTimeout(200);
+ok(await p.evaluate(() => __rf.run.endless && __rf.run.wave === 11 && __rf.run.phase === 'forge'), 'endless continues on wave 11');
+await p.evaluate(() => { __rf.meta.shards = 20; __rf.home(); }); await p.click('#wsB'); await p.click('#wsL button[data-u="chest"]');
+ok(await p.evaluate(() => __rf.meta.up.chest === 1 && __rf.meta.shards === 12), 'Workshop upgrade bought with shards'); await p.click('#wsX');
+await p.click('#bookB'); ok(await p.evaluate(() => document.querySelectorAll('#bookL .li').length > 10), 'book lists combos and parts'); await p.click('#bookX');
 console.log('errors:', errs.join(' | ') || 'none');
 await b.close();

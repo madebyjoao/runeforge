@@ -1,114 +1,149 @@
-// Runeforge rules: parts grid, stats, waves, combat. No rendering, so it runs in node for the balance sim.
-import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, BASE, ENEMIES, WAVE_LIST, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, SPARK, START, START_BENCH } from './data.js';
+// Runeforge rules: parts grid, stats, combos, shop, waves, combat. No rendering, so it runs in node for the balance sim.
+import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, COMBOS, BASE, ENEMIES, waveList, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, START, GOLD, SHOP, PRICE, PRICE_L } from './data.js';
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-export function newRun(diff = 'normal', seed = (Math.random() * 1e9) | 0) {
+// up: Workshop levels { chest, stone, bench, haggle, runeS, wide, tall }
+export function newRun(diff = 'normal', seed = (Math.random() * 1e9) | 0, up = {}) {
   const D = DIFFS[diff];
-  const r = { v: 1, diff, seed, wave: 1, phase: 'forge', hurt: 0, wall: D.wall, wallMax: D.wall, nid: 1, grid: [], bench: Array(BENCH).fill(null), offer: null, kills: 0, special: 0, t: 0 };
-  for (const [t, l, x, y] of START) r.grid.push({ id: r.nid++, t, l, x, y });
-  START_BENCH.forEach((t, i) => { r.bench[i] = { id: r.nid++, t, l: 1 }; });
-  init(r); makeOffer(r); return r;
+  const r = { v: 2, diff, seed, wave: 1, phase: 'forge', hurt: 0, nid: 1, grid: [], bench: Array(BENCH + (up.bench || 0)).fill(null), shop: null, rr: SHOP.reroll, freeR: !!up.haggle, freeUsed: false,
+    gold: GOLD.start + 4 * (up.chest || 0), kills: 0, special: 0, endless: false, cols: COLS + (up.wide ? 1 : 0), rows: ROWS + (up.tall ? 1 : 0), wallBase: D.wall + 5 * (up.stone || 0) };
+  for (const [t, l, x, y] of START) r.grid.push({ id: r.nid++, t, l, x, y, r: 0 });
+  if (up.runeS) r.bench[0] = { id: r.nid++, t: 'rune', l: 1, r: 0 };
+  init(r); makeShop(r); return r;
 }
 // runtime fields that are never saved
-function init(r) { r.R = rng(r.seed + r.wave * 7919); r.foes = []; r.bolts = []; r.queue = []; r.ev = []; r.cool = .5; r.blast = null; calc(r); }
-export function save(r) { const { v, diff, seed, wave, phase, hurt, nid, grid, bench, offer, kills, special, spark } = r; return JSON.stringify({ v, diff, seed, wave, phase: phase === 'fight' ? 'forge' : phase, hurt, nid, grid, bench, offer, kills, special, spark }); }
+function init(r) { r.R = rng(r.seed + r.wave * 7919); r.foes = []; r.bolts = []; r.queue = []; r.ev = []; r.cool = .5; r.blast = null; r.wall = 0; calc(r); }
+const SAVED = ['v', 'diff', 'seed', 'wave', 'phase', 'hurt', 'nid', 'grid', 'bench', 'shop', 'rr', 'freeR', 'freeUsed', 'gold', 'kills', 'special', 'endless', 'cols', 'rows', 'wallBase'];
+export function save(r) { const o = {}; for (const k of SAVED) o[k] = r[k]; if (o.phase === 'fight') o.phase = 'forge'; return JSON.stringify(o); }
 export function load(s) {
   try {
-    const r = JSON.parse(s); if (!r || r.v !== 1 || !DIFFS[r.diff]) return null; r.hurt = +r.hurt || 0;
-    r.grid = (r.grid || []).filter(p => PARTS[p.t]); r.bench = (r.bench || []).map(p => p && PARTS[p.t] ? p : null); while (r.bench.length < BENCH) r.bench.push(null);
-    init(r); if (r.phase === 'forge' && !r.offer) makeOffer(r); return r;
+    const r = JSON.parse(s); if (!r || !DIFFS[r.diff]) return null;
+    if (r.v === 1) { Object.assign(r, { v: 2, gold: 8, shop: null, rr: SHOP.reroll, freeR: false, freeUsed: false, endless: false, cols: COLS, rows: ROWS, wallBase: DIFFS[r.diff].wall }); delete r.offer; delete r.spark; }
+    if (r.v !== 2) return null;
+    r.hurt = +r.hurt || 0; r.gold = +r.gold || 0;
+    const fix = p => p && PARTS[p.t] ? (p.r = p.r || 0, p) : null;
+    r.grid = (r.grid || []).map(fix).filter(Boolean); r.bench = (r.bench || []).map(fix); while (r.bench.length < BENCH) r.bench.push(null);
+    init(r); if (r.phase === 'forge' && !r.shop) makeShop(r); return r;
   } catch (e) { return null; }
 }
 
-/* ---------- grid ---------- */
-export const cellsOf = (p) => SHAPES[PARTS[p.t].sh].map(([cx, cy]) => [p.x + cx, p.y + cy]);
-export function occ(r, skip) { const o = Array(COLS * ROWS).fill(null); for (const p of r.grid) { if (p === skip) continue; for (const [x, y] of cellsOf(p)) o[y * COLS + x] = p; } return o; }
-export function fits(r, p, x, y) { const o = occ(r, p); for (const [cx, cy] of SHAPES[PARTS[p.t].sh]) { const X = x + cx, Y = y + cy; if (X < 0 || Y < 0 || X >= COLS || Y >= ROWS || o[Y * COLS + X]) return false; } return true; }
+/* ---------- shapes and the grid ---------- */
+// cells of a part's shape after r quarter turns, moved back to 0,0
+export function shapeOf(p) {
+  let c = SHAPES[PARTS[p.t].sh].map(([x, y]) => [x, y]);
+  for (let i = 0; i < ((p.r || 0) & 3); i++) c = c.map(([x, y]) => [-y, x]);
+  const mx = Math.min(...c.map(q => q[0])), my = Math.min(...c.map(q => q[1])); return c.map(([x, y]) => [x - mx, y - my]);
+}
+export const cellsOf = (p) => shapeOf(p).map(([cx, cy]) => [p.x + cx, p.y + cy]);
+export function occ(r, skip) { const o = Array(r.cols * r.rows).fill(null); for (const p of r.grid) { if (p === skip) continue; for (const [x, y] of cellsOf(p)) if (x < r.cols && y < r.rows) o[y * r.cols + x] = p; } return o; }
+export function fits(r, p, x, y, rot = p.r) { const o = occ(r, p); for (const [cx, cy] of shapeOf({ t: p.t, r: rot })) { const X = x + cx, Y = y + cy; if (X < 0 || Y < 0 || X >= r.cols || Y >= r.rows || o[Y * r.cols + X]) return false; } return true; }
 export const canMerge = (a, b) => a && b && a !== b && a.t === b.t && a.l === b.l && a.l < MAXL;
 function take(r, p) { r.grid = r.grid.filter(q => q !== p); const i = r.bench.indexOf(p); if (i >= 0) r.bench[i] = null; }
 export function place(r, p, x, y) { if (!fits(r, p, x, y)) return false; take(r, p); p.x = x; p.y = y; r.grid.push(p); calc(r); return true; }
 export function merge(r, p, q) { if (!canMerge(p, q)) return false; take(r, p); q.l++; calc(r); r.ev.push({ e: 'merge', id: q.id, t: q.t, l: q.l }); return true; }
-export function toBench(r, p, i) { if (r.bench[i] && r.bench[i] !== p) return false; take(r, p); r.bench[i] = { id: p.id, t: p.t, l: p.l }; calc(r); return true; }
-export function scrap(r, p) { take(r, p); calc(r); return true; }
+export function toBench(r, p, i) { if (r.bench[i] && r.bench[i] !== p) return false; take(r, p); r.bench[i] = { id: p.id, t: p.t, l: p.l, r: p.r || 0 }; calc(r); return true; }
+export function rotate(r, p) {
+  if (!r.grid.includes(p)) { p.r = ((p.r || 0) + 1) & 3; return true; }
+  for (let k = 1; k < 4; k++) { const rot = ((p.r || 0) + k) & 3; if (fits(r, p, p.x, p.y, rot)) { p.r = rot; calc(r); return true; } }
+  return false;
+}
+export const priceOf = (p) => Math.round(PRICE[SHAPES[PARTS[p.t].sh].length] * PRICE_L[p.l]);
+export const sellOf = (p) => Math.floor(priceOf(p) / 2);
+export function scrap(r, p) { take(r, p); r.gold += sellOf(p); calc(r); return true; }
+export function touching(r, p) {
+  const o = occ(r), out = new Set();
+  for (const [x, y] of cellsOf(p)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= r.cols || Y >= r.rows) continue; const q = o[Y * r.cols + X]; if (q && q !== p) out.add(q); }
+  return out;
+}
 
-/* ---------- stats and links ---------- */
-// boost[id] = extra fraction from runes and banners; links = pairs to draw [fromId, toId]
+/* ---------- stats, links and combos ---------- */
 export function calc(r) {
-  const o = occ(r), boost = {}, links = [];
+  const boost = {}, links = [], combos = [];
   for (const p of r.grid) boost[p.id] = 0;
+  for (const c of COMBOS) { const hit = r.grid.some(p => p.t === c.a && [...touching(r, p)].some(q => q.t === c.b)); if (hit) combos.push(c.id); }
   for (const s of r.grid) {
     const d = PARTS[s.t]; if (!d.link) continue;
-    const amt = d.v * MULT[s.l] / 100, seen = new Set();
-    if (d.link === 'touch') {
-      for (const [x, y] of cellsOf(s)) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= COLS || Y >= ROWS) continue; const q = o[Y * COLS + X];
-        if (q && q !== s && !PARTS[q.t].link && !seen.has(q)) { seen.add(q); }
-      }
-    } else {
-      const rows = new Set(cellsOf(s).map(c => c[1]));
-      for (const q of r.grid) if (q !== s && !PARTS[q.t].link && cellsOf(q).some(c => rows.has(c[1]))) seen.add(q);
-    }
+    let amt = d.v * MULT[s.l] / 100; const seen = new Set();
+    if (d.link === 'touch') { const tq = touching(r, s); if (combos.includes('weaver') && [...tq].some(q => q.t === 'rune')) amt *= 1.5; for (const q of tq) if (!PARTS[q.t].link) seen.add(q); }
+    else { const rows = new Set(cellsOf(s).map(c => c[1])); for (const q of r.grid) if (q !== s && !PARTS[q.t].link && cellsOf(q).some(c => rows.has(c[1]))) seen.add(q); }
     for (const q of seen) { if (PARTS[q.t].noLink) continue; boost[q.id] += amt; links.push([s.id, q.id]); }
   }
   const st = { ...BASE };
   for (const p of r.grid) { const d = PARTS[p.t]; if (d.link) continue; st[d.st] += partValue(p, boost[p.id]); }
-  st.acc = Math.min(100, st.acc); st.crit = Math.min(100, st.crit); st.bolts = Math.min(7, st.bolts);
+  if (combos.includes('marksman')) { st.crit += 8; st.critd += 40; }
+  if (combos.includes('siege')) st.dmg *= 1.15;
+  if (combos.includes('clock')) st.rate *= 1.12;
+  if (combos.includes('bulwark')) st.wall += 8;
+  if (combos.includes('wildfire')) st.burn *= 1.5;
+  if (combos.includes('shatter')) st.shatter = .2;
+  st.acc = Math.min(100, st.acc); st.crit = Math.min(100, st.crit); st.bolts = Math.min(7, st.bolts); st.slow = Math.min(60, st.slow);
   st.dmg = Math.round(st.dmg);
-  r.stats = st; r.boost = boost; r.links = links;
-  r.wallMax = Math.round(DIFFS[r.diff].wall + st.wall); r.wall = Math.max(0, r.wallMax - (r.hurt || 0));
+  r.stats = st; r.boost = boost; r.links = links; r.combos = combos;
+  r.wallMax = Math.round(r.wallBase + st.wall); r.wall = Math.max(0, r.wallMax - (r.hurt || 0));
   return st;
 }
 export function partValue(p, boost = 0) { const d = PARTS[p.t]; return d.flat ? d.v * p.l : d.v * MULT[p.l] * (1 + boost); }
-
-/* ---------- offers ---------- */
-function randPart(r) { const keys = Object.keys(PARTS), tot = keys.reduce((a, k) => a + PARTS[k].w, 0); let x = r.R() * tot; for (const q of keys) { x -= PARTS[q].w; if (x <= 0) return q; } return keys[0]; }
-function gift(r) { const s = r.bench.findIndex(b => !b); if (s < 0) { r.ev.push({ e: 'gift', full: 1 }); return; } const p = { id: r.nid++, t: randPart(r), l: 1 }; r.bench[s] = p; r.ev.push({ e: 'gift', id: p.id, t: p.t, slot: s }); }
-export function makeOffer(r) {
-  const R = r.R, out = [];
-  const up = DIFFS[r.diff].offerUp + (r.wave >= 7 ? .35 : r.wave >= 4 ? .22 : 0);
-  while (out.length < 3) {
-    const k = randPart(r);
-    if (out.some(o => o.t === k)) continue;
-    let l = 1; if (R() < up) l = 2; if (r.wave >= 7 && R() < .06) l = 3;
-    out.push({ t: k, l });
-  }
-  r.offer = out; return out;
+// stats if an action were done, for the preview while dragging
+export function preview(r, fn) {
+  const c = { ...r, grid: r.grid.map(q => ({ ...q })), bench: r.bench.map(q => q && { ...q }), ev: [] };
+  const map = new Map(); r.grid.forEach((q, i) => map.set(q, c.grid[i])); r.bench.forEach((q, i) => q && map.set(q, c.bench[i]));
+  fn(c, (q) => map.get(q)); calc(c); return c;
 }
-export function pickOffer(r, i) { if (!r.offer || !r.offer[i]) return false; const s = r.bench.findIndex(b => !b); if (s < 0) return false; r.bench[s] = { id: r.nid++, ...r.offer[i] }; r.offer = null; return true; }
-export function skipOffer(r) { r.offer = null; }
+
+/* ---------- the shop ---------- */
+function randPart(r) { const keys = Object.keys(PARTS), tot = keys.reduce((a, k) => a + PARTS[k].w, 0); let x = r.R() * tot; for (const q of keys) { x -= PARTS[q].w; if (x <= 0) return q; } return keys[0]; }
+export function makeShop(r) {
+  const up = DIFFS[r.diff].up + (r.wave >= 7 ? .35 : r.wave >= 4 ? .22 : 0), out = [];
+  while (out.length < SHOP.n) {
+    const t = randPart(r); if (out.filter(o => o.t === t).length > 1) continue;
+    let l = 1; if (r.R() < up) l = 2; if (r.wave >= 7 && r.R() < .06) l = 3; if (r.wave > 12 && r.R() < .1) l = 3;
+    const it = { t, l, sold: false }; it.price = priceOf(it); out.push(it);
+  }
+  r.shop = out; return out;
+}
+export function buy(r, i) {
+  const it = r.shop && r.shop[i]; if (!it || it.sold) return 'sold'; if (r.gold < it.price) return 'gold';
+  const s = r.bench.findIndex(b => !b); if (s < 0) return 'full';
+  r.gold -= it.price; it.sold = true; r.bench[s] = { id: r.nid++, t: it.t, l: it.l, r: 0 }; r.ev.push({ e: 'buy', id: r.bench[s].id, t: it.t }); return 'ok';
+}
+export const rerollCost = (r) => r.freeR && !r.freeUsed ? 0 : r.rr;
+export function reroll(r) { const c = rerollCost(r); if (r.gold < c) return false; r.gold -= c; if (c === 0) r.freeUsed = true; else r.rr++; makeShop(r); return true; }
 
 /* ---------- waves ---------- */
 export function startWave(r) {
-  if (r.phase !== 'forge') return; r.phase = 'fight'; r.offer = null; r.t = 0; r.foes = []; r.bolts = []; r.R = rng(r.seed + r.wave * 7919);
-  const q = []; for (const [type, n, gap, t0] of WAVE_LIST[r.wave - 1]) for (let i = 0; i < n; i++) q.push({ at: t0 + i * gap, type });
+  if (r.phase !== 'forge') return; r.phase = 'fight'; r.t = 0; r.foes = []; r.bolts = []; r.R = rng(r.seed + r.wave * 7919);
+  const q = []; for (const [type, n, gap, t0] of waveList(r.wave)) for (let i = 0; i < n; i++) q.push({ at: t0 + i * gap, type });
   q.sort((a, b) => a.at - b.at); r.queue = q; r.ev.push({ e: 'wave', n: r.wave });
 }
 function spawn(r, type) {
   const E = ENEMIES[type], hp = Math.round(E.hp * Math.pow(HP_GROW, r.wave - 1) * DIFFS[r.diff].hp);
-  const f = { id: r.nid++, type, x: (r.R() - .5) * 2 * PATH.half * (E.boss ? .2 : 1), z: PATH.start - r.R() * 3, hp, max: hp, sp: E.sp * (.92 + r.R() * .16), state: 'walk', dead: 0, hitT: 0 };
+  const f = { id: r.nid++, type, x: (r.R() - .5) * 2 * PATH.half * (E.boss ? .2 : 1), z: PATH.start - r.R() * 3, hp, max: hp, sp: E.sp * (.92 + r.R() * .16), state: 'walk', dead: 0, burn: 0, bt: 0, tick: 0, slowT: 0, slow: 0 };
   r.foes.push(f); r.ev.push({ e: 'spawn', f }); return f;
 }
 const alive = (r) => r.foes.filter(f => f.state !== 'dead');
 export function front(r, n) { return alive(r).filter(f => f.z > PATH.range).sort((a, b) => b.z - a.z).slice(0, n); }
 export function damage(r, f, dmg, crit, kind) {
-  if (f.state === 'dead') return; f.hp -= dmg; f.hitT = .15; r.ev.push({ e: 'hit', id: f.id, dmg, crit, kind });
-  if (f.hp <= 0) { f.state = 'dead'; f.dead = 0; r.kills++; r.ev.push({ e: 'kill', id: f.id, type: f.type }); r.spark = (r.spark || 0) + 1; if (r.spark >= SPARK) { r.spark = 0; gift(r); } }
+  if (f.state === 'dead') return;
+  if (kind !== 'burn') { const ar = Math.max(0, ENEMIES[f.type].ar - r.stats.pierce); dmg = Math.max(dmg * .25, dmg - ar); }
+  if (f.slowT > 0 && r.stats.shatter) dmg *= 1 + r.stats.shatter;
+  f.hp -= dmg; r.ev.push({ e: 'hit', id: f.id, dmg, crit, kind });
+  if (f.hp <= 0) { f.state = 'dead'; f.dead = 0; r.kills++; const g = ENEMIES[f.type].gold; r.gold += g; r.ev.push({ e: 'kill', id: f.id, type: f.type, gold: g }); }
 }
+function onHit(r, f) { const s = r.stats; if (s.burn > 0) { f.burn = s.burn; f.bt = 3; } if (s.slow > 0) { f.slow = s.slow / 100; f.slowT = 2; } }
 export const ballistaPos = { x: 0, y: 4.3, z: 1.3 };
 export function step(r, dt) {
   if (r.phase !== 'fight') return;
   r.t += dt; const st = r.stats, R = r.R;
   while (r.queue.length && r.queue[0].at <= r.t) spawn(r, r.queue.shift().type);
-  // enemies
   for (const f of r.foes) {
     if (f.state === 'dead') { f.dead += dt; continue; }
-    if (f.hitT > 0) f.hitT -= dt;
-    if (f.state === 'walk') { f.z += f.sp * dt; if (f.z >= PATH.wallZ) { f.z = PATH.wallZ; f.state = 'bash'; r.ev.push({ e: 'reach', id: f.id }); } }
-    else { r.hurt += ENEMIES[f.type].wd * dt; r.wall = Math.max(0, r.wallMax - r.hurt); if (r.wall <= 0) { r.phase = 'lost'; r.ev.push({ e: 'lost' }); return; } }
+    if (f.slowT > 0) f.slowT -= dt;
+    if (f.bt > 0) { f.bt -= dt; f.tick -= dt; if (f.tick <= 0) { f.tick = .5; damage(r, f, f.burn * .5, false, 'burn'); if (f.state === 'dead') continue; } }
+    if (f.state === 'walk') { f.z += f.sp * (f.slowT > 0 ? 1 - f.slow : 1) * dt; if (f.z >= PATH.wallZ) { f.z = PATH.wallZ; f.state = 'bash'; r.ev.push({ e: 'reach', id: f.id }); } }
+    else { r.hurt += ENEMIES[f.type].wd * (f.slowT > 0 ? 1 - f.slow * .5 : 1) * dt; r.wall = Math.max(0, r.wallMax - r.hurt); if (r.wall <= 0) { r.phase = 'lost'; r.ev.push({ e: 'lost' }); return; } }
   }
   r.foes = r.foes.filter(f => f.state !== 'dead' || f.dead < 2.2);
-  // the ballista
   r.special = Math.min(1, r.special + dt / SPECIAL.charge * (1 + st.spec / 100));
   r.cool -= dt;
   if (r.cool <= 0) {
@@ -117,8 +152,9 @@ export function step(r, dt) {
       r.cool = 1 / st.rate; const shot = [];
       for (let b = 0; b < st.bolts; b++) {
         const f = tg[b % tg.length], dz = f.z - ballistaPos.z, dist = Math.hypot(f.x, dz, ballistaPos.y - 1);
-        const fl = dist / BOLT_SPEED; const miss = R() * 100 >= st.acc, crit = !miss && R() * 100 < st.crit;
-        const bo = { id: r.nid++, f: f.id, t: 0, fl: fl + b * .03, tx: f.x, tz: Math.min(PATH.wallZ, f.z + (f.state === 'walk' ? f.sp * fl : 0)), miss, crit, dmg: st.dmg * (crit ? st.critd / 100 : 1) };
+        const fl = dist / BOLT_SPEED, miss = R() * 100 >= st.acc, crit = !miss && R() * 100 < st.crit;
+        const sp = f.state === 'walk' ? f.sp * (f.slowT > 0 ? 1 - f.slow : 1) : 0;
+        const bo = { id: r.nid++, f: f.id, t: 0, fl: fl + b * .03, tx: f.x, tz: Math.min(PATH.wallZ, f.z + sp * fl), miss, crit, dmg: st.dmg * (crit ? st.critd / 100 : 1) };
         if (miss) { bo.tx += (R() < .5 ? -1 : 1) * (1 + R() * 1.2); bo.tz += (R() - .5) * 2; }
         r.bolts.push(bo); shot.push(bo);
       }
@@ -128,15 +164,12 @@ export function step(r, dt) {
   for (const b of r.bolts) {
     b.t += dt; if (b.t < b.fl || b.done) continue; b.done = 1;
     if (b.miss) { r.ev.push({ e: 'miss', x: b.tx, z: b.tz }); continue; }
-    const f = r.foes.find(q => q.id === b.f);
-    if (f && f.state !== 'dead') damage(r, f, b.dmg, b.crit);
-    else { // the target died on the way: hit whoever is close
-      const g = alive(r).find(q => Math.hypot(q.x - b.tx, q.z - b.tz) < 1.2); if (g) damage(r, g, b.dmg, b.crit); else r.ev.push({ e: 'miss', x: b.tx, z: b.tz, late: 1 });
-    }
+    let f = r.foes.find(q => q.id === b.f); if (!f || f.state === 'dead') f = alive(r).find(q => Math.hypot(q.x - b.tx, q.z - b.tz) < 1.2);
+    if (f) { damage(r, f, b.dmg, b.crit); if (f.state !== 'dead') onHit(r, f); } else r.ev.push({ e: 'miss', x: b.tx, z: b.tz, late: 1 });
   }
   r.bolts = r.bolts.filter(b => !b.done);
   if (r.blast) { r.blast.t += dt; if (r.blast.t >= r.blast.fl) { const B = r.blast; r.blast = null; r.ev.push({ e: 'boom', x: B.x, z: B.z });
-    for (const f of alive(r)) { const d = Math.hypot(f.x - B.x, f.z - B.z); if (d <= SPECIAL.radius) damage(r, f, B.dmg * (d < 1.2 ? 1 : .7), false, 'boom'); } } }
+    for (const f of alive(r)) { const d = Math.hypot(f.x - B.x, f.z - B.z); if (d <= SPECIAL.radius) { damage(r, f, B.dmg * (d < 1.2 ? 1 : .7), false, 'boom'); if (f.state !== 'dead') onHit(r, f); } } } }
   if (!r.queue.length && !alive(r).length && !r.blast) endWave(r);
 }
 export function fireSpecial(r, x, z) {
@@ -146,12 +179,16 @@ export function fireSpecial(r, x, z) {
   r.ev.push({ e: 'special', x, z, fl: r.blast.fl }); return true;
 }
 function endWave(r) {
-  r.ev.push({ e: 'cleared', n: r.wave });
-  if (r.wave >= WAVES) { r.phase = 'won'; r.ev.push({ e: 'won' }); return; }
-  r.wave++; r.phase = 'forge'; r.foes = []; r.bolts = [];
-  r.hurt = Math.max(0, r.hurt - REPAIR - r.stats.wall / 2); r.wall = r.wallMax - r.hurt;
-  r.R = rng(r.seed + r.wave * 7919 + 13); makeOffer(r);
+  const bonus = GOLD.wave + r.wave; r.gold += bonus; r.ev.push({ e: 'cleared', n: r.wave, gold: bonus });
+  if (r.wave === WAVES && !r.endless) { r.phase = 'won'; r.ev.push({ e: 'won' }); return; }
+  nextWave(r);
 }
+function nextWave(r) {
+  r.wave++; r.phase = 'forge'; r.foes = []; r.bolts = []; r.rr = SHOP.reroll; r.freeUsed = false;
+  r.hurt = Math.max(0, r.hurt - REPAIR - r.stats.wall / 2); r.wall = r.wallMax - r.hurt;
+  r.R = rng(r.seed + r.wave * 7919 + 13); makeShop(r);
+}
+export function goEndless(r) { if (r.phase !== 'won') return false; r.endless = true; nextWave(r); return true; }
 // the densest spot near the wall, for the bot and for a hint
 export function bestBlast(r) {
   let best = null, bs = 0;

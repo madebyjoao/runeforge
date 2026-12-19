@@ -81,24 +81,32 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   for (const z of [-1.2, -.4, .5]) { const band = new THREE.Mesh(new THREE.BoxGeometry(.36, .26, .1), iron); band.position.z = z; kick.add(band); }
   const groove = new THREE.Mesh(new THREE.BoxGeometry(.08, .02, 2.4), new THREE.MeshStandardMaterial({ color: 0x2b1a0e })); groove.position.set(0, .115, -.2); kick.add(groove);
   const head = new THREE.Mesh(new THREE.BoxGeometry(.5, .3, .3), woodD); head.position.z = -1.35; kick.add(head);
-  let limbs = [];
+  let limbs = [], limbS = 1, strReady = false; const limbG = new THREE.Group(); limbG.position.z = -1.35; kick.add(limbG);
+  const strGeo = new THREE.CylinderGeometry(.018, .018, 1, 5), strA = new THREE.Mesh(strGeo, rope), strB = new THREE.Mesh(strGeo, rope); kick.add(strA, strB);
   function buildLimbs(s, heavy) {
-    limbs.forEach(l => { kick.remove(l); l.geometry.dispose(); }); limbs = [];
+    limbs.forEach(l => { limbG.remove(l); l.geometry.dispose(); }); limbs = []; limbS = s;
     for (const sx of [-1, 1]) {
-      const c = new THREE.CatmullRomCurve3([new THREE.Vector3(sx * .22, 0, -1.35), new THREE.Vector3(sx * .8 * s, 0, -1.55), new THREE.Vector3(sx * 1.35 * s, 0, -1.25), new THREE.Vector3(sx * 1.6 * s, 0, -.85)]);
-      const m = new THREE.Mesh(new THREE.TubeGeometry(c, 24, .07 + .012 * s + (heavy ? .03 : 0), 8), heavy ? woodD : wood); m.castShadow = true; kick.add(m); limbs.push(m);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(.09, 10, 8), brass); tip.position.set(sx * 1.6 * s, 0, -.85); kick.add(tip); limbs.push(tip);
-      if (heavy) { const b = new THREE.Mesh(new THREE.TorusGeometry(.11, .03, 6, 12), iron); b.position.set(sx * .8 * s, 0, -1.55); b.rotation.y = Math.PI / 2; kick.add(b); limbs.push(b); }
+      const c = new THREE.CatmullRomCurve3([new THREE.Vector3(sx * .22, 0, 0), new THREE.Vector3(sx * .8 * s, 0, -.2), new THREE.Vector3(sx * 1.35 * s, 0, .1), new THREE.Vector3(sx * 1.6 * s, 0, .5)]);
+      const m = new THREE.Mesh(new THREE.TubeGeometry(c, 24, .07 + .012 * s + (heavy ? .03 : 0), 8), heavy ? woodD : wood); m.castShadow = true; limbG.add(m); limbs.push(m);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(.09, 10, 8), brass); tip.position.set(sx * 1.6 * s, 0, .5); limbG.add(tip); limbs.push(tip);
+      if (heavy) { const b = new THREE.Mesh(new THREE.TorusGeometry(.11, .03, 6, 12), iron); b.position.set(sx * .8 * s, 0, -.2); b.rotation.y = Math.PI / 2; limbG.add(b); limbs.push(b); }
     }
-    const sp = [new THREE.Vector3(-1.6 * s, 0, -.85), new THREE.Vector3(0, .12, .35), new THREE.Vector3(1.6 * s, 0, -.85)];
-    for (let i = 0; i < 2; i++) { const a = sp[i], b = sp[i + 1]; const m = new THREE.Mesh(new THREE.CylinderGeometry(.018, .018, a.distanceTo(b), 5), rope); m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); kick.add(m); limbs.push(m); }
+    if (strReady) setString(pullV);
+  }
+  const tipL = new THREE.Vector3(), tipR = new THREE.Vector3(), nock = new THREE.Vector3();
+  function seg(m, a, b) { m.position.copy(a).add(b).multiplyScalar(.5); m.scale.set(1, a.distanceTo(b), 1); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize()); }
+  // pull 0 = just fired, 1 = fully drawn: the limbs bend back and the string comes to the nock
+  function setString(pull) {
+    limbG.scale.set(1 - .07 * pull, 1, 1 + .35 * pull);
+    tipL.set(-1.6 * limbS * limbG.scale.x, 0, -1.35 + .5 * limbG.scale.z); tipR.set(-tipL.x, 0, tipL.z); nock.set(0, .12, -.6 + .95 * pull);
+    seg(strA, tipL, nock); seg(strB, nock, tipR); loaded.position.z = -1.33 + .95 * pull;
   }
   buildLimbs(1);
   const boltGeo = [new THREE.CylinderGeometry(.035, .035, 1.5, 6), new THREE.ConeGeometry(.08, .28, 8), new THREE.BoxGeometry(.16, .01, .22)];
   const mkBolt = (big) => { const g = new THREE.Group(); const sh = new THREE.Mesh(boltGeo[0], wood); sh.rotation.x = Math.PI / 2; g.add(sh); const hd = new THREE.Mesh(boltGeo[1], big ? runeM : iron); hd.rotation.x = -Math.PI / 2; hd.position.z = -.88; g.add(hd);
     for (const a of [0, Math.PI / 2]) { const f = new THREE.Mesh(boltGeo[2], rope); f.rotation.z = a; f.position.z = .65; g.add(f); } if (big) g.scale.setScalar(1.8); return g; };
   const runeM = new THREE.MeshStandardMaterial({ color: 0x6fa3d8, emissive: 0x3d7fd0, emissiveIntensity: 1.5, roughness: .3 });
-  const loaded = mkBolt(); loaded.position.set(0, .17, -.45); kick.add(loaded);
+  const loaded = mkBolt(); loaded.position.set(0, .17, -.45); kick.add(loaded); var pullV = 1; strReady = true; setString(1);
   const winch = new THREE.Group(); winch.position.set(0, 0, 1.05); kick.add(winch); const wc = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .75, 12), woodD); wc.rotation.z = Math.PI / 2; winch.add(wc);
   for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(.04, .5, .04), iron); sp.position.x = sx * .4; sp.rotation.x = i * Math.PI / 4; winch.add(sp); }
   const gearM = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .06, 12), brass); gearM.rotation.z = Math.PI / 2; gearM.position.set(.42, 0, 1.05); kick.add(gearM);
@@ -146,7 +154,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     g.position.set(f.x, 0, f.z); S.add(g);
     const mx = new THREE.AnimationMixer(o); const walk = mx.clipAction(clip(E.rig, E.walk)); walk.play(); walk.time = Math.random();
     const mats = []; o.traverse(m => { if (m.isMesh) mats.push(m.material); });
-    const hb = document.createElement('div'); hb.className = 'hb' + (E.big || E.boss ? ' big' : ''); hb.innerHTML = '<i></i>'; fxEl.appendChild(hb);
+    const hb = document.createElement('div'); hb.className = 'hb' + (E.big || E.boss ? ' big' : '') + (E.ar ? ' ar' : ''); hb.innerHTML = '<i></i>'; fxEl.appendChild(hb);
     const mob = { g, o, mx, walk, mats, hb, E, state: 'walk', flash: 0 }; mobs.set(f.id, mob); return mob;
   }
   function removeMob(id) { const m = mobs.get(id); if (!m) return; S.remove(m.g); m.hb.remove(); mobs.delete(id); m.mx.stopAllAction(); m.mx.uncacheRoot(m.o); m.o.traverse(o => { if (o.isSkinnedMesh) o.skeleton.dispose(); }); m.mats.forEach(mt => mt.dispose()); }
@@ -162,16 +170,17 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   const tmp = new THREE.Vector3();
   function screen(p) { tmp.copy(p).project(cam); return [(tmp.x * .5 + .5) * host.clientWidth, (-tmp.y * .5 + .5) * host.clientHeight, tmp.z]; }
 
-  let shake = 0, flashT = 0, view = 'home', t = 0, aiming = false;
+  let shake = 0, flashT = 0, view = 'home', t = 0, aiming = false, smokeT = 0;
   function onEvent(e, r) {
     if (e.e === 'shot') { kick.position.z = .28; tipM.getWorldPosition(tip); puff(tip, V(0, .6, -1), .5, .3, .9, 0xe8e0d0, 0xb8b0a0, false); for (const b of e.bolts) { const m = mkBolt(); m.userData.from = tip.clone(); S.add(m); boltMeshes.set(b.id, m); } }
     else if (e.e === 'hit') {
       const m = mobs.get(e.id); if (!m) return; m.flash = .12; const p = m.g.position.clone(); p.y = m.E.h * .55;
       for (let q = 0; q < (e.crit ? 10 : 5); q++) puff(p, V(rnd(4), Math.random() * 3, rnd(4)), .35, .25, .08, 0xfff2c0, 0xffa040);
-      num(m.g.position.clone().add(V(0, m.E.h + .3, 0)), Math.round(e.dmg) + (e.crit ? '!' : ''), e.crit ? 'crit' : e.kind === 'boom' ? 'boom' : '');
+      if (e.kind === 'burn') { num(m.g.position.clone().add(V(0, m.E.h * .8, 0)), Math.round(e.dmg), 'burn'); return; }
+      num(m.g.position.clone().add(V(0, m.E.h + .3, 0)), Math.round(e.dmg) + (e.crit ? '!' : ''), e.crit ? 'crit' : e.kind === 'boom' ? 'boom' : m.E.ar && !r?.stats?.pierce ? 'arm' : '');
     }
     else if (e.e === 'miss') { const p = V(e.x, .1, e.z); dust(p, 4, 0xb59a72); if (!e.late) num(V(e.x, 1.2, e.z), 'miss', 'miss'); }
-    else if (e.e === 'kill') { const m = mobs.get(e.id); if (!m) return; m.state = 'dead'; m.dead = 0; m.walk.stop(); const d = m.mx.clipAction(clip(m.E.rig, 'Death_A')); d.setLoop(THREE.LoopOnce); d.clampWhenFinished = true; d.reset().play(); m.hb.style.display = 'none'; }
+    else if (e.e === 'kill') { const m = mobs.get(e.id); if (!m) return; if (e.gold >= 1) num(m.g.position.clone().add(V(0, m.E.h + .9, 0)), '+' + e.gold + ' gold', 'gold'); m.state = 'dead'; m.dead = 0; m.walk.stop(); const d = m.mx.clipAction(clip(m.E.rig, 'Death_A')); d.setLoop(THREE.LoopOnce); d.clampWhenFinished = true; d.reset().play(); m.hb.style.display = 'none'; }
     else if (e.e === 'reach') { const m = mobs.get(e.id); if (!m) return; m.state = 'bash'; m.walk.fadeOut(.2); const a = m.mx.clipAction(clip(m.E.rig, m.E.rig === 'L' ? 'Idle_B' : 'Throw')); a.reset().fadeIn(.2).play(); }
     else if (e.e === 'special') { tipM.getWorldPosition(tip); blastMesh = mkBolt(true); blastFrom = tip.clone(); S.add(blastMesh); kick.position.z = .45; shake = .15; }
     else if (e.e === 'boom') {
@@ -195,8 +204,11 @@ export function makeWorld(cv, host, fxEl, G, opt) {
         m.g.position.x = f.x; m.g.position.z = f.z;
         if (m.state === 'dead') { m.dead += dt; if (m.dead > 1.1) m.g.position.y = -(m.dead - 1.1) * 1.3; }
         else { const hp = f.hp / f.max; if (hp < 1 || m.E.big || m.E.boss) { const [sx, sy, sz] = screen(m.g.position.clone().setY(m.E.h + .15)); m.hb.style.display = sz < 1 ? 'block' : 'none'; m.hb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,-100%)`; m.hb.firstChild.style.width = Math.max(0, hp * 100) + '%'; } else m.hb.style.display = 'none'; }
-        m.mx.update(dt * (m.state === 'walk' ? f.sp / m.E.sp : 1));
-        if (m.flash > 0) { m.flash -= dt; const k = Math.max(0, m.flash / .12); for (const mt of m.mats) { mt.emissive?.setRGB(k * .8, k * .7, k * .5); } }
+        const slowed = f.slowT > 0 && m.state !== 'dead';
+        m.mx.update(dt * (m.state === 'walk' ? f.sp / m.E.sp * (slowed ? 1 - f.slow : 1) : 1));
+        if (f.bt > 0 && m.state !== 'dead' && Math.random() < dt * 14) puff(m.g.position.clone().add(V(rnd(.5), m.E.h * (.3 + Math.random() * .5), rnd(.5))), V(rnd(.3), 1.4, rnd(.3)), .5, .35, .8, 0xffd27a, 0xff4a10);
+        const fk = m.flash > 0 ? Math.max(0, (m.flash -= dt) / .12) : 0;
+        if (fk > 0 || m.tint !== slowed) { m.tint = fk > 0 ? null : slowed; for (const mt of m.mats) mt.emissive?.setRGB(fk * .8 + (slowed ? .05 : 0), fk * .7 + (slowed ? .22 : 0), fk * .5 + (slowed ? .4 : 0)); }
       }
       for (const id of [...mobs.keys()]) if (!seen.has(id)) removeMob(id);
       // bolts in flight
@@ -213,7 +225,12 @@ export function makeWorld(cv, host, fxEl, G, opt) {
       // aim the ballista
       const tg = r.phase === 'fight' ? front(r, 1)[0] : null;
       const want = tg ? yawTo(bal.position, V(tg.x, 0, tg.z)) : 0; yaw.rotation.y += (want - yaw.rotation.y) * Math.min(1, dt * 8);
-      winch.rotation.x += dt * 2 * r.stats.rate; loaded.visible = r.cool > .25 || r.phase !== 'fight';
+      const wantP = r.phase === 'fight' ? Math.max(0, Math.min(1, 1 - r.cool * r.stats.rate * 1.15)) : 1; pullV += (wantP - pullV) * Math.min(1, dt * (wantP < pullV ? 40 : 10)); setString(pullV);
+      winch.rotation.x = pullV * 4; loaded.visible = pullV > .25;
+      // the wall burns as it takes damage
+      const wk = r.wall / r.wallMax; smokeT -= dt;
+      if (wk < .7 && smokeT <= 0) { smokeT = wk < .35 ? .08 : .22; const x = (Math.random() - .5) * 14, p = V(x, WH + .4, -.2);
+        puff(p, V(rnd(.4), 1.2 + Math.random(), rnd(.4)), 1.8, .8, 2.6, 0x6a645c, 0x3a3834, false); if (wk < .35) puff(p.clone().setY(WH + .3), V(rnd(.6), 1.5, rnd(.6)), .6, .5, 1.2, 0xffc060, 0xff3a08); }
     }
     kick.position.z += (0 - kick.position.z) * Math.min(1, dt * 7);
     stepParts(dt);

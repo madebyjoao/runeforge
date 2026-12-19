@@ -1,5 +1,5 @@
-// Runeforge: screens, the parts grid, input, saves, updates.
-import { VERSION, COLS, ROWS, BENCH, WAVES, ROM, SHAPES, PARTS, STATS, DIFFS, ENEMIES, MAXL, fmtN } from './data.js';
+// Runeforge: screens, the parts grid, the shop, input, saves, Workshop, Book, updates.
+import { VERSION, WAVES, ROM, SHAPES, PARTS, COMBOS, STATS, DIFFS, ENEMIES, MAXL, WORKSHOP, WIN_SHARDS } from './data.js';
 import * as Gm from './game.js';
 import { forgeTurn, fightTurn, arrange } from './bot.js';
 import { loadModels, makeWorld } from './world.js';
@@ -10,44 +10,50 @@ const $ = (id) => document.getElementById(id);
 const TEST = location.hash.includes('test');
 const RUN_KEY = 'runeforge.run.v1', META_KEY = 'runeforge.meta.v1';
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } }, del(k) { try { localStorage.removeItem(k); } catch (e) { } } };
-let meta = { v: 1, diff: 'normal', wins: {}, best: {}, hints: {}, sound: 1, q: 'high', speed: 1 };
+let meta = { v: 1, diff: 'normal', wins: {}, best: {}, hints: {}, sound: 1, q: 'high', speed: 1, shards: 0, up: {}, found: {}, seen: {}, endless: {} };
 try { const m = JSON.parse(store.get(META_KEY)); if (m && m.v === 1) meta = { ...meta, ...m }; } catch (e) { }
+for (const k of ['wins', 'best', 'hints', 'up', 'found', 'seen', 'endless']) meta[k] = meta[k] || {};
 const saveMeta = () => store.set(META_KEY, JSON.stringify(meta));
 setSound(!!meta.sound);
 
 let run = null, world = null, screen = 'load', paused = false, pendingReload = false;
-$('wallIc').innerHTML = SICON.wall; $('pauseIc').innerHTML = SICON.pause; $('binIc').innerHTML = SICON.bin; $('ver').textContent = 'Version ' + VERSION;
+$('wallIc').innerHTML = SICON.wall; $('pauseIc').innerHTML = SICON.pause; $('binIc').innerHTML = SICON.bin; $('goldIc').innerHTML = SICON.gold; $('ver').textContent = 'Version ' + VERSION;
 
 /* ---------------- screens ---------------- */
 function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); if (world) world.setView(s === 'run' ? 'run' : 'home'); layout(); }
 function showHome() {
   if (pendingReload) { location.reload(); return; }
-  setScreen('home'); hideOffer(); closeOv(); if (world) world.clearMobs();
+  setScreen('home'); hideShop(); closeOv(); if (world) world.clearMobs();
   const saved = store.get(RUN_KEY); const r = saved && Gm.load(saved);
-  $('contB').disabled = !r; $('contB').style.opacity = r ? 1 : .45; $('contS').textContent = r ? `${DIFFS[r.diff].n}, wave ${r.wave}` : 'No run saved';
+  $('contB').disabled = !r; $('contB').style.opacity = r ? 1 : .45; $('contS').textContent = r ? `${DIFFS[r.diff].n}, wave ${r.wave}${r.endless ? ' (endless)' : ''}` : 'No run saved';
+  $('wsS').textContent = meta.shards + ' shards'; const nf = Object.keys(meta.found).length; $('bookS').textContent = `${nf}/${COMBOS.length} combos`;
   drawDiff(); newArmed = false; $('newB').textContent = 'New run';
 }
-function drawDiff() { $('diff').innerHTML = Object.entries(DIFFS).map(([k, d]) => `<button data-d="${k}" class="${meta.diff === k ? 'on' : ''}">${d.n}<small>${meta.wins[k] ? 'Won ' + meta.wins[k] + (meta.wins[k] > 1 ? ' times' : ' time') : meta.best[k] ? 'Best wave ' + meta.best[k] : ' '}</small></button>`).join(''); }
+function drawDiff() { $('diff').innerHTML = Object.entries(DIFFS).map(([k, d]) => `<button data-d="${k}" class="${meta.diff === k ? 'on' : ''}">${d.n}<small>${meta.endless[k] ? 'Best wave ' + meta.endless[k] : meta.wins[k] ? 'Won ' + meta.wins[k] + (meta.wins[k] > 1 ? ' times' : ' time') : meta.best[k] ? 'Best wave ' + meta.best[k] : ' '}</small></button>`).join(''); }
 $('diff').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; meta.diff = b.dataset.d; saveMeta(); drawDiff(); sfx.click(); });
 let newArmed = false;
-$('newB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !newArmed) { newArmed = true; $('newB').textContent = 'Tap again to replace your run'; return; } startRun(Gm.newRun(meta.diff)); };
+$('newB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !newArmed) { newArmed = true; $('newB').textContent = 'Tap again to replace your run'; return; } startRun(Gm.newRun(meta.diff, undefined, meta.up)); };
 $('contB').onclick = () => { unlock(); const r = Gm.load(store.get(RUN_KEY)); if (r) startRun(r); };
-function startRun(r) { run = r; paused = false; world.clearMobs(); setScreen('run'); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); if (run.wave === 1 && run.phase === 'forge') hint('pick', 'Pick a part. It goes to your bench below the grid.'); }
-function saveRun() { if (run && (run.phase === 'forge')) store.set(RUN_KEY, Gm.save(run)); }
+let knownCombos = new Set();
+function startRun(r) {
+  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); setScreen('run'); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
+  if (run.wave === 1 && run.phase === 'forge') hint('buy', 'Buy parts in the shop. They go to your bench below the grid.');
+}
+function saveRun() { if (run && run.phase === 'forge') store.set(RUN_KEY, Gm.save(run)); }
+function markSeen() { let ch = false; for (const p of [...run.grid, ...run.bench]) if (p && !meta.seen[p.t]) { meta.seen[p.t] = 1; ch = true; } if (ch) saveMeta(); }
 
 /* ---------------- HUD ---------------- */
 function refreshPhase() {
   const f = run.phase === 'forge';
-  $('go').style.display = f ? '' : 'none'; $('go').textContent = `Start wave ${run.wave}`;
   $('shot').style.display = f ? 'none' : ''; $('speed').style.display = f ? 'none' : '';
-  if (f && run.offer) showOffer(); else hideOffer();
-  hud();
+  if (f) showShop(); else hideShop(); hud();
 }
-let lastWall = -1;
+let lastWall = -1, lastGold = -1;
 function hud() {
-  $('waveN').textContent = run.wave; $('waveOf').textContent = '/' + WAVES;
-  const w = Math.ceil(run.wall); $('wallN').textContent = w + '/' + run.wallMax; $('wallBar').firstChild.style.width = (run.wall / run.wallMax * 100) + '%';
+  $('waveN').textContent = run.wave; $('waveOf').textContent = run.endless ? '' : '/' + WAVES;
+  const w = Math.ceil(run.wall); $('wallN').textContent = innerWidth > 440 ? w + '/' + run.wallMax : w; $('wallBar').firstChild.style.width = (run.wall / run.wallMax * 100) + '%';
   if (lastWall >= 0 && w < lastWall) { const c = $('wallC'); c.classList.remove('hurt'); void c.offsetWidth; c.classList.add('hurt'); } lastWall = w;
+  const g = Math.floor(run.gold); $('goldN').textContent = g; if (lastGold >= 0 && g > lastGold) { const c = $('goldC'); c.classList.remove('pop'); void c.offsetWidth; c.classList.add('pop'); } lastGold = g;
   const sh = $('shot'); const k = run.special; $('shotRing').style.strokeDashoffset = 226 * (1 - k); sh.classList.toggle('ready', k >= 1 && !aiming); sh.classList.toggle('aim', aiming);
   const boss = run.foes.find(f => ENEMIES[f.type].boss && f.state !== 'dead');
   $('boss').classList.toggle('on', !!boss); if (boss) { $('bossN').textContent = ENEMIES[boss.type].n; $('bossBar').style.width = (boss.hp / boss.max * 100) + '%'; }
@@ -56,86 +62,111 @@ function hud() {
 let toastT = 0; function toast(t, ms = 1800) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), ms); }
 let banT = 0; function banner(b, s) { const e = $('banner'); e.querySelector('b').textContent = b; e.querySelector('small').textContent = s || ''; e.classList.add('on'); clearTimeout(banT); banT = setTimeout(() => e.classList.remove('on'), 1700); }
 function hint(key, text) { if (meta.hints[key]) return; meta.hints[key] = 1; saveMeta(); $('hint').textContent = text; toast(text, 3800); }
-$('go').onclick = () => { unlock(); if (run.phase !== 'forge') return; if (run.offer) { toast('Choose a part first, or skip'); sfx.no(); return; } Gm.startWave(run); hideOffer(); refreshPhase(); };
 $('speed').onclick = () => { meta.speed = meta.speed === 1 ? 2 : meta.speed === 2 ? 3 : 1; saveMeta(); hud(); sfx.click(); };
 $('pauseB').onclick = () => openPause();
 let aiming = false;
 $('shot').onclick = () => { unlock(); if (run.special < 1) { toast('Runeshot is still charging'); return; } aiming = !aiming; $('aimTip').classList.toggle('on', aiming); world.setAim(false); hud(); };
-$('scene').addEventListener('pointerdown', (e) => { if (!aiming || screen !== 'run' || e.target.closest('button')) return; const p = world.pick(e.clientX, e.clientY); if (!p) return; world.setAim(true, p); });
+$('scene').addEventListener('pointerdown', (e) => { if (!aiming || screen !== 'run' || e.target.closest('button')) return; const p = world.pick(e.clientX, e.clientY); if (p) world.setAim(true, p); });
 $('scene').addEventListener('pointermove', (e) => { if (!aiming || !e.buttons) return; const p = world.pick(e.clientX, e.clientY); if (p) world.setAim(true, p); });
 $('scene').addEventListener('pointerup', (e) => { if (!aiming || e.target.closest('button')) return; const p = world.pick(e.clientX, e.clientY); if (!p) return; if (Gm.fireSpecial(run, p.x, p.z)) { aiming = false; $('aimTip').classList.remove('on'); world.setAim(false); sfx.launch(); hud(); } });
 
-/* ---------------- offers ---------------- */
-function showOffer() {
-  const o = $('offer'); o.classList.add('on'); const full = run.bench.every(Boolean);
-  $('cards').innerHTML = run.offer.map((c, i) => { const d = PARTS[c.t]; return `<button class="card${full ? ' dis' : ''}" data-i="${i}"><span class="lvb">${ROM[c.l]}</span><span class="pv">${miniShape(c.t, PARTS[c.t].sh === 'O1' ? 26 : SHAPES[PARTS[c.t].sh].length > 2 ? 15 : 19)}</span><b>${d.n}</b><small>${d.txt(Gm.partValue(c))}</small></button>`; }).join('');
-  $('full').textContent = full ? 'Your bench is full. Place, merge or scrap a part first.' : '';
+/* ---------------- the shop ---------------- */
+const coin = `<svg viewBox="0 0 24 24">${SICON.gold}</svg>`;
+function showShop() {
+  $('offer').classList.add('on'); const full = run.bench.every(Boolean);
+  $('cards').innerHTML = run.shop.map((c, i) => { const d = PARTS[c.t], poor = !c.sold && c.price > run.gold;
+    return `<button class="card${c.sold ? ' sold' : ''}${poor ? ' poor' : ''}" data-i="${i}"><span class="lvb">${ROM[c.l]}</span><span class="pv">${miniShape(c.t, PARTS[c.t].sh === 'O1' ? 22 : SHAPES[PARTS[c.t].sh].length > 2 ? 12 : 15)}</span><span class="cx"><b>${d.n}</b><small>${d.txt(Gm.partValue(c))}</small></span><span class="pr">${c.sold ? 'Bought' : coin + c.price}</span></button>`; }).join('');
+  $('full').textContent = full ? 'Your bench is full. Place, merge or scrap a part to buy more.' : '';
+  const rc = Gm.rerollCost(run); $('rerollB').innerHTML = `Reroll <small>${rc ? rc + ' gold' : 'free'}</small>`; $('rerollB').style.opacity = run.gold >= rc ? 1 : .5;
+  $('goB').textContent = `Start wave ${run.wave}`;
 }
-function hideOffer() { $('offer').classList.remove('on'); }
-$('cards').addEventListener('click', (e) => { const b = e.target.closest('.card'); if (!b) return; unlock(); if (run.bench.every(Boolean)) { sfx.no(); toast('The bench is full'); return; } const i = +b.dataset.i; if (Gm.pickOffer(run, i)) { sfx.pick(); hideOffer(); drawPanel(run.bench.find(p => p && p.id === run.nid - 1)?.id); saveRun(); hint('drag', 'Drag parts onto the grid. Their shapes must fit.'); } });
-$('skip').onclick = () => { Gm.skipOffer(run); hideOffer(); saveRun(); };
+function hideShop() { $('offer').classList.remove('on'); }
+$('cards').addEventListener('click', (e) => {
+  const b = e.target.closest('.card'); if (!b) return; unlock(); const res = Gm.buy(run, +b.dataset.i);
+  if (res === 'ok') { const p = run.bench.find(q => q && q.id === run.nid - 1); flushEvents(); drawPanel(p && p.id); showShop(); saveRun(); markSeen(); hint('drag', 'Drag parts onto the grid. Double tap a part to turn it.'); }
+  else { sfx.no(); toast(res === 'gold' ? 'Not enough gold' : res === 'full' ? 'Your bench is full' : 'Already bought'); }
+});
+$('rerollB').onclick = () => { unlock(); if (Gm.reroll(run)) { sfx.click(); showShop(); hud(); saveRun(); } else { sfx.no(); toast('Not enough gold'); } };
+$('goB').onclick = () => { unlock(); if (run.phase !== 'forge') return; Gm.startWave(run); hideShop(); flushEvents(); refreshPhase(); };
 function miniShape(t, cs) { const d = PARTS[t], sh = SHAPES[d.sh]; const w = Math.max(...sh.map(c => c[0])) + 1, h = Math.max(...sh.map(c => c[1])) + 1, g = 2;
   return `<svg width="${w * (cs + g)}" height="${h * (cs + g)}" viewBox="0 0 ${w * (cs + g)} ${h * (cs + g)}">${sh.map(([x, y]) => `<rect x="${x * (cs + g)}" y="${y * (cs + g)}" width="${cs}" height="${cs}" rx="3" fill="${d.bg}" stroke="rgba(255,232,180,.5)"/>`).join('')}<svg x="${(w * (cs + g) - cs * 1.6) / 2}" y="${(h * (cs + g) - cs * 1.6) / 2}" width="${cs * 1.6}" height="${cs * 1.6}" viewBox="0 0 100 100">${ICON[t]}</svg></svg>`; }
 
 /* ---------------- the parts grid ---------------- */
 let CS = 50; const GAP = 5; const grid = $('grid'), bench = $('bench');
 function layout() {
-  if (screen !== 'run') return; const land = innerWidth > innerHeight; const panel = $('panel'); const pw = panel.clientWidth - 20 - 12 - (land ? 0 : 0);
-  let cs = Math.floor((pw - GAP * (COLS - 1)) / COLS);
-  if (land) cs = Math.min(cs, Math.floor((innerHeight - 205 - GAP * (ROWS - 1)) / ROWS)); else cs = Math.min(cs, Math.floor((innerHeight * .29 - GAP * (ROWS - 1)) / ROWS));
-  CS = Math.max(32, Math.min(60, cs)); grid.style.width = (COLS * CS + (COLS - 1) * GAP) + 'px'; grid.style.height = (ROWS * CS + (ROWS - 1) * GAP) + 'px'; if (run) drawPanel();
+  if (screen !== 'run' || !run) return; const land = innerWidth > innerHeight; const C = run.cols, Rw = run.rows; const pw = $('panel').clientWidth - 20 - 12;
+  let cs = Math.floor((pw - GAP * (C - 1)) / C);
+  if (land) cs = Math.min(cs, Math.floor((innerHeight - 220 - GAP * (Rw - 1)) / Rw)); else cs = Math.min(cs, Math.floor((innerHeight * .29 - GAP * (Rw - 1)) / Rw));
+  CS = Math.max(30, Math.min(60, cs)); grid.style.width = (C * CS + (C - 1) * GAP) + 'px'; grid.style.height = (Rw * CS + (Rw - 1) * GAP) + 'px';
+  bench.style.gridTemplateColumns = `repeat(${run.bench.length},minmax(0,1fr))`; drawPanel();
 }
 addEventListener('resize', layout);
 const cellXY = (x, y) => [x * (CS + GAP), y * (CS + GAP)];
 function shade(hex, a) { const n = parseInt(hex.slice(1), 16); const r = n >> 16, g = n >> 8 & 255, b = n & 255; const f = c => Math.round(a > 0 ? c + (255 - c) * a : c * (1 + a)); return `rgb(${f(r)},${f(g)},${f(b)})`; }
 function partEl(p, cs = CS) {
-  const d = PARTS[p.t], sh = SHAPES[d.sh]; const w = Math.max(...sh.map(c => c[0])) + 1, h = Math.max(...sh.map(c => c[1])) + 1;
+  const d = PARTS[p.t], sh = Gm.shapeOf(p); const w = Math.max(...sh.map(c => c[0])) + 1, h = Math.max(...sh.map(c => c[1])) + 1; const has = (x, y) => sh.some(c => c[0] === x && c[1] === y);
   const el = document.createElement('div'); el.className = 'part' + (d.link ? ' linker' : ''); el.style.width = (w * cs + (w - 1) * GAP) + 'px'; el.style.height = (h * cs + (h - 1) * GAP) + 'px'; el.style.setProperty('--a', (.3 + p.l * .14).toFixed(2));
   const lit = `linear-gradient(160deg,${shade(d.bg, .35)},${d.bg} 55%,${shade(d.bg, -.35)})`; let html = '';
   for (const [cx, cy] of sh) html += `<div class="t" style="left:${cx * (cs + GAP)}px;top:${cy * (cs + GAP)}px;width:${cs}px;height:${cs}px;background:${lit}"></div>`;
-  for (const [ax, ay] of sh) for (const [bx, by] of sh) { if (bx === ax + 1 && by === ay) html += `<div class="j" style="left:${ax * (cs + GAP) + cs - 6}px;top:${ay * (cs + GAP) + 8}px;width:${GAP + 12}px;height:${cs - 16}px;background:${d.bg}"></div>`; if (by === ay + 1 && bx === ax) html += `<div class="j" style="left:${ax * (cs + GAP) + 8}px;top:${ay * (cs + GAP) + cs - 6}px;width:${cs - 16}px;height:${GAP + 12}px;background:${d.bg}"></div>`; }
-  // icon sits on the first cell for L and T shapes, centred otherwise
-  const odd = d.sh === 'L3' || d.sh === 'T4'; const isz = odd ? cs * .82 : Math.min(w, h) * cs * .78 + (w > 1 && h > 1 ? cs * .25 : 0);
-  const icx = odd ? (d.sh === 'T4' ? (cs + GAP) * 1.5 - GAP / 2 : cs / 2) : el.style.width.replace('px', '') / 2, icy = odd ? cs / 2 : el.style.height.replace('px', '') / 2;
-  html += `<svg class="ic" viewBox="0 0 100 100" width="${isz}" height="${isz}" style="left:${icx - isz / 2}px;top:${icy - isz / 2}px">${ICON[p.t]}</svg>`;
+  for (const [ax, ay] of sh) { if (has(ax + 1, ay)) html += `<div class="j" style="left:${ax * (cs + GAP) + cs - 6}px;top:${ay * (cs + GAP) + 8}px;width:${GAP + 12}px;height:${cs - 16}px;background:${d.bg}"></div>`; if (has(ax, ay + 1)) html += `<div class="j" style="left:${ax * (cs + GAP) + 8}px;top:${ay * (cs + GAP) + cs - 6}px;width:${cs - 16}px;height:${GAP + 12}px;background:${d.bg}"></div>`; }
+  // the icon sits on the cell with most neighbours (the middle of T and L shapes), or the centre of a full rectangle
+  const full = sh.length === w * h; let ix, iy, isz;
+  if (full) { isz = Math.min(w, h) * cs * .78 + (w > 1 && h > 1 ? cs * .25 : 0); ix = (w * cs + (w - 1) * GAP) / 2; iy = (h * cs + (h - 1) * GAP) / 2; }
+  else { const c = sh.reduce((a, q) => { const n = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => has(q[0] + dx, q[1] + dy)).length; return n > a.n ? { q, n } : a; }, { q: sh[0], n: -1 }).q; isz = cs * .82; ix = c[0] * (cs + GAP) + cs / 2; iy = c[1] * (cs + GAP) + cs / 2; }
+  html += `<svg class="ic" viewBox="0 0 100 100" width="${isz}" height="${isz}" style="left:${ix - isz / 2}px;top:${iy - isz / 2}px">${ICON[p.t]}</svg>`;
   const last = sh.reduce((a, c) => (c[1] > a[1] || (c[1] === a[1] && c[0] > a[0])) ? c : a, sh[0]);
   html += `<div class="lv" style="left:${last[0] * (cs + GAP) + cs - 24}px;top:${last[1] * (cs + GAP) + cs - 18}px">${ROM[p.l]}</div>`;
-  if (run && run.boost && run.boost[p.id] > 0 && run.grid.includes(p)) html += `<div class="bo">+${Math.round(run.boost[p.id] * 100)}%</div>`;
+  if (run && run.boost && run.boost[p.id] > 0 && run.grid.includes(p)) { const f = sh[0]; html += `<div class="bo" style="left:${f[0] * (cs + GAP) + 3}px;top:${f[1] * (cs + GAP) + 3}px">+${Math.round(run.boost[p.id] * 100)}%</div>`; }
   el.innerHTML = html; el._w = w; el._h = h; return el;
 }
 let cells = [];
 function drawPanel(popId) {
-  if (!run) return; grid.innerHTML = ''; cells = [];
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) { const c = document.createElement('div'); c.className = 'cell'; const [l, t] = cellXY(x, y); c.style.cssText = `left:${l}px;top:${t}px;width:${CS}px;height:${CS}px`; grid.appendChild(c); cells.push(c); }
+  if (!run) return; grid.innerHTML = ''; cells = []; const C = run.cols;
+  for (let y = 0; y < run.rows; y++) for (let x = 0; x < C; x++) { const c = document.createElement('div'); c.className = 'cell'; const [l, t] = cellXY(x, y); c.style.cssText = `left:${l}px;top:${t}px;width:${CS}px;height:${CS}px`; grid.appendChild(c); cells.push(c); }
   for (const p of run.grid) { const el = partEl(p); const [l, t] = cellXY(p.x, p.y); el.style.left = l + 'px'; el.style.top = t + 'px'; el.dataset.id = p.id; if (p.id === popId) el.classList.add('pop'); grid.appendChild(el); bind(el, p); }
   bench.innerHTML = ''; run.bench.forEach((p, i) => { const s = document.createElement('div'); s.className = 'slot'; s.dataset.i = i; bench.appendChild(s); if (!p) return;
     const el = partEl(p); s.appendChild(el); const fitIt = () => { const sw = s.clientWidth - 8, k = Math.min(1, sw / Math.max(el.offsetWidth, el.offsetHeight)); el.style.transform = `translate(-50%,-50%) scale(${k})`; }; fitIt(); requestAnimationFrame(fitIt);
     el.dataset.id = p.id; if (p.id === popId) { el.classList.add('pop'); s.classList.add('new'); } bind(el, p); });
-  drawStats(); world && world.applyParts(run);
-  if (run.offer && $('offer').classList.contains('on')) showOffer();
+  drawStats(); checkCombos(); world && world.applyParts(run);
+  if (run.phase === 'forge' && $('offer').classList.contains('on')) showShop();
+}
+function checkCombos() {
+  const now = new Set(run.combos); $('combos').textContent = run.combos.length ? 'Combos: ' + run.combos.map(id => COMBOS.find(c => c.id === id).n).join(', ') : '';
+  for (const id of now) if (!knownCombos.has(id)) { const c = COMBOS.find(q => q.id === id); const isNew = !meta.found[id]; meta.found[id] = 1; saveMeta(); sfx.merge(); banner(isNew ? 'New combo' : 'Combo', `${c.n}: ${c.txt}`); }
+  knownCombos = now;
 }
 let lastStats = null;
-function drawStats() {
+const fmtStat = (k, s) => k === 'rate' ? s.rate.toFixed(2) + '/s' : k === 'acc' || k === 'crit' ? Math.round(s[k]) + '%' : String(Math.round(s[k]));
+function drawStats(pre) {
   const s = run.stats, box = $('stats');
-  if (!box.children.length) box.innerHTML = STATS.map(([k, l]) => `<div class="st" data-k="${k}"><svg viewBox="0 0 24 24">${SICON[k]}</svg><b></b><small>${l}</small></div>`).join('');
-  for (const [k] of STATS) { const b = box.querySelector(`[data-k="${k}"] b`); b.textContent = k === 'rate' ? s.rate.toFixed(2) + '/s' : k === 'acc' || k === 'crit' ? Math.round(s[k]) + '%' : String(Math.round(s[k]));
-    if (lastStats && s[k] > lastStats[k] + 1e-6) { b.classList.add('pop'); setTimeout(() => b.classList.remove('pop'), 450); } }
-  lastStats = { ...s }; hud();
+  if (!box.children.length) box.innerHTML = STATS.map(([k, l]) => `<div class="st" data-k="${k}"><svg viewBox="0 0 24 24">${SICON[k]}</svg><b></b><small>${l}</small><i></i></div>`).join('');
+  for (const [k] of STATS) { const el = box.querySelector(`[data-k="${k}"]`), b = el.querySelector('b'), i = el.querySelector('i'); b.textContent = fmtStat(k, s);
+    if (!pre && lastStats && s[k] > lastStats[k] + 1e-6) { b.classList.add('pop'); setTimeout(() => b.classList.remove('pop'), 450); }
+    const dv = pre ? pre[k] - s[k] : 0; if (Math.abs(dv) > (k === 'rate' ? .004 : .4)) { i.textContent = (dv > 0 ? '+' : '') + (k === 'rate' ? dv.toFixed(2) : Math.round(dv)); i.className = dv < 0 ? 'neg' : ''; } else i.textContent = ''; }
+  if (!pre) lastStats = { ...s }; hud();
 }
-$('stats').addEventListener('click', () => { const s = run.stats; tipAt($('stats'), `Damage ${s.dmg} · ${s.rate.toFixed(2)} shots a second`, `Crit ${Math.round(s.crit)}% for ${Math.round(s.critd)}% damage`, `Runeshot ${Math.round(s.dmg * 6 * (1 + s.spec / 100))} damage in an area`); });
+$('stats').addEventListener('click', () => { const s = run.stats; tipAt($('stats'), `Damage ${s.dmg}, ${s.rate.toFixed(2)} shots a second`, `Crit ${Math.round(s.crit)}% for ${Math.round(s.critd)}% damage${s.pierce ? `, ignores ${Math.round(s.pierce)} armour` : ''}`, [s.burn ? `Burn ${Math.round(s.burn)} a second` : '', s.slow ? `Slow ${Math.round(s.slow)}%` : '', `Runeshot ${Math.round(s.dmg * 6 * (1 + s.spec / 100))} in an area`].filter(Boolean).join(', ')); });
 
-let drag = null;
+let drag = null, lastTap = { id: 0, t: 0 };
 function bind(el, p) { el.addEventListener('pointerdown', (e) => { if (drag || paused) return; e.preventDefault(); unlock(); drag = { p, el, x0: e.clientX, y0: e.clientY, moved: false, ghost: null, pid: e.pointerId }; }); }
 addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.pid) return; const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
   if (!drag.moved) { if (Math.hypot(dx, dy) < 7) return; drag.moved = true; hideTip(); const g = partEl(drag.p); g.classList.add('ghost'); document.body.appendChild(g); drag.ghost = g; drag.offX = g._w * (CS + GAP) / 2 - GAP / 2; drag.offY = g._h * (CS + GAP) / 2 - GAP / 2 + (e.pointerType === 'mouse' ? 0 : 36); drag.el.classList.add('lift'); }
   drag.ghost.style.left = (e.clientX - drag.offX) + 'px'; drag.ghost.style.top = (e.clientY - drag.offY) + 'px'; evalDrop(e.clientX, e.clientY, false);
 });
-addEventListener('pointerup', (e) => { if (!drag || e.pointerId !== drag.pid) return; if (!drag.moved) { showTip(drag.p, drag.el); drag = null; return; } evalDrop(e.clientX, e.clientY, true); });
+addEventListener('pointerup', (e) => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  if (!drag.moved) { const p = drag.p, el = drag.el; drag = null; const now = performance.now();
+    if (lastTap.id === p.id && now - lastTap.t < 350) { lastTap = { id: 0, t: 0 }; hideTip(); if (Gm.rotate(run, p)) { sfx.place(); drawPanel(p.id); saveRun(); } else { sfx.no(); toast('No room to turn it here'); } }
+    else { lastTap = { id: p.id, t: now }; showTip(p, el); }
+    return; }
+  evalDrop(e.clientX, e.clientY, true);
+});
 addEventListener('pointercancel', () => { if (drag) { drag.ghost && drag.ghost.remove(); drag = null; drawPanel(); } });
 function clearHL() { cells.forEach(c => c.classList.remove('ok', 'bad')); grid.querySelectorAll('.part.mt').forEach(e => e.classList.remove('mt')); bench.querySelectorAll('.slot.ok').forEach(e => e.classList.remove('ok')); $('bin').classList.remove('ok'); }
+let lastAct = '';
 function evalDrop(px, py, commit) {
-  const p = drag.p; clearHL();
+  const p = drag.p; clearHL(); const C = run.cols, Rw = run.rows;
   const g = drag.ghost.getBoundingClientRect(), gr = grid.getBoundingClientRect();
   const ax = Math.round((g.left - gr.left) / (CS + GAP)), ay = Math.round((g.top - gr.top) / (CS + GAP));
   const br = $('lower').getBoundingClientRect(), bn = $('bin').getBoundingClientRect(); let act = null;
@@ -144,47 +175,84 @@ function evalDrop(px, py, commit) {
     const slots = [...bench.children]; let bi = -1, bd = 1e9; slots.forEach((s, i) => { const r = s.getBoundingClientRect(), d = Math.abs(px - (r.left + r.width / 2)); if (d < bd) { bd = d; bi = i; } });
     const q = run.bench[bi]; if (Gm.canMerge(p, q)) { act = { k: 'merge', q }; slots[bi].classList.add('ok'); } else if (!q || q === p) { act = { k: 'bench', bi }; slots[bi].classList.add('ok'); }
   } else {
-    const sh = SHAPES[PARTS[p.t].sh], o = Gm.occ(run, p); let tgt = null;
-    for (const [cx, cy] of sh) { const X = ax + cx, Y = ay + cy; if (X >= 0 && Y >= 0 && X < COLS && Y < ROWS) { const q = o[Y * COLS + X]; if (Gm.canMerge(p, q)) { tgt = q; break; } } }
+    const sh = Gm.shapeOf(p), o = Gm.occ(run, p); let tgt = null;
+    for (const [cx, cy] of sh) { const X = ax + cx, Y = ay + cy; if (X >= 0 && Y >= 0 && X < C && Y < Rw) { const q = o[Y * C + X]; if (Gm.canMerge(p, q)) { tgt = q; break; } } }
     if (tgt) { act = { k: 'merge', q: tgt }; grid.querySelector(`.part[data-id="${tgt.id}"]`)?.classList.add('mt'); }
-    else if (sh.some(([cx, cy]) => { const X = ax + cx, Y = ay + cy; return X >= 0 && Y >= 0 && X < COLS && Y < ROWS; })) {
-      const ok = Gm.fits(run, p, ax, ay); for (const [cx, cy] of sh) { const X = ax + cx, Y = ay + cy; if (X >= 0 && Y >= 0 && X < COLS && Y < ROWS) cells[Y * COLS + X].classList.add(ok ? 'ok' : 'bad'); } if (ok) act = { k: 'place', x: ax, y: ay };
+    else if (sh.some(([cx, cy]) => { const X = ax + cx, Y = ay + cy; return X >= 0 && Y >= 0 && X < C && Y < Rw; })) {
+      const ok = Gm.fits(run, p, ax, ay); for (const [cx, cy] of sh) { const X = ax + cx, Y = ay + cy; if (X >= 0 && Y >= 0 && X < C && Y < Rw) cells[Y * C + X].classList.add(ok ? 'ok' : 'bad'); } if (ok) act = { k: 'place', x: ax, y: ay };
     }
   }
-  if (!commit) return; clearHL(); drag.ghost.remove(); drag = null;
+  if (!commit) { // stat preview while dragging
+    const key = act ? act.k + (act.q?.id || '') + (act.x ?? '') + ',' + (act.y ?? '') + (act.bi ?? '') : ''; if (key === lastAct) return; lastAct = key;
+    if (!act || act.k === 'bench' && !run.grid.includes(p)) { drawStats(); return; }
+    const c = Gm.preview(run, (c, m) => { const P = m(p); if (act.k === 'merge') { c.grid = c.grid.filter(q => q !== P); const i = c.bench.indexOf(P); if (i >= 0) c.bench[i] = null; m(act.q).l++; } else if (act.k === 'place') { c.grid = c.grid.filter(q => q !== P); const i = c.bench.indexOf(P); if (i >= 0) c.bench[i] = null; P.x = act.x; P.y = act.y; c.grid.push(P); } else { c.grid = c.grid.filter(q => q !== P); } });
+    drawStats(c.stats); return;
+  }
+  lastAct = ''; clearHL(); drag.ghost.remove(); drag = null;
   let pop = null;
   if (!act) { drawPanel(); return; }
   if (act.k === 'merge') { Gm.merge(run, p, act.q); pop = act.q.id; }
-  else if (act.k === 'place') { Gm.place(run, p, act.x, act.y); pop = p.id; sfx.place(); world.onEvent({ e: 'place' }); if (PARTS[p.t].link) hint('link', PARTS[p.t].link === 'touch' ? 'Rune Stones boost every part they touch' : 'War Banners boost every part in their rows'); else if (run.grid.length >= 4) hint('merge', 'Tip: drop a part on the same part at the same level to merge it'); }
+  else if (act.k === 'place') { Gm.place(run, p, act.x, act.y); pop = p.id; sfx.place(); world.onEvent({ e: 'place' }); if (PARTS[p.t].link) hint('link', PARTS[p.t].link === 'touch' ? 'Rune Stones boost every part they touch' : 'War Banners boost every part in their rows'); else if (run.grid.length >= 4) hint('merge', 'Tip: drop a part on the same part at the same level to merge it. Some parts make combos when they touch.'); }
   else if (act.k === 'bench') { Gm.toBench(run, p, act.bi); pop = run.bench[act.bi]?.id; sfx.click(); }
-  else if (act.k === 'scrap') { Gm.scrap(run, p); sfx.no(); toast(`${PARTS[p.t].n} scrapped`); }
+  else if (act.k === 'scrap') { const v = Gm.sellOf(p); Gm.scrap(run, p); sfx.coin(); toast(`${PARTS[p.t].n} sold for ${v} gold`); }
   flushEvents(); drawPanel(pop); saveRun();
 }
-function tipAt(el, a, b, c) { const r = el.getBoundingClientRect(), t = $('tip'); t.innerHTML = `${a}${b ? `<small>${b}</small>` : ''}${c ? `<em>${c}</em>` : ''}`; t.style.left = Math.max(110, Math.min(innerWidth - 110, r.left + r.width / 2)) + 'px'; t.style.top = (r.top - 6) + 'px'; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(hideTip, 2600); }
-function showTip(p, el) { const d = PARTS[p.t], bo = run.grid.includes(p) ? run.boost[p.id] || 0 : 0; tipAt(el, `${d.n} · level ${ROM[p.l]}`, d.txt(Gm.partValue(p, bo)), bo > 0 ? `Boosted ${Math.round(bo * 100)}% by its links` : p.l < MAXL ? 'Drop on the same part at the same level to merge' : 'Top level'); sfx.click(); }
+function tipAt(el, a, b, c) { const r = el.getBoundingClientRect(), t = $('tip'); t.innerHTML = `${a}${b ? `<small>${b}</small>` : ''}${c ? `<em>${c}</em>` : ''}`; t.style.left = Math.max(120, Math.min(innerWidth - 120, r.left + r.width / 2)) + 'px'; t.style.top = (r.top - 6) + 'px'; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(hideTip, 2600); }
+function showTip(p, el) { const d = PARTS[p.t], bo = run.grid.includes(p) ? run.boost[p.id] || 0 : 0; const combo = COMBOS.filter(c => c.a === p.t || c.b === p.t).filter(c => meta.found[c.id]).map(c => c.n);
+  tipAt(el, `${d.n} · level ${ROM[p.l]}`, d.txt(Gm.partValue(p, bo)), [bo > 0 ? `Boosted ${Math.round(bo * 100)}% by its links` : '', combo.length ? 'Combos: ' + combo.join(', ') : '', 'Double tap to turn, sells for ' + Gm.sellOf(p)].filter(Boolean).join('. ')); sfx.click(); }
 function hideTip() { $('tip').classList.remove('on'); }
 
 /* ---------------- events from the run ---------------- */
 function flushEvents() {
   for (const e of run.ev) {
     world.onEvent(e, run);
-    if (e.e === 'shot') sfx.shot(); else if (e.e === 'hit') sfx.hit(e.crit); else if (e.e === 'miss' && !e.late) sfx.miss(); else if (e.e === 'kill') sfx.kill();
+    if (e.e === 'shot') sfx.shot(); else if (e.e === 'hit') { if (e.kind !== 'burn') sfx.hit(e.crit); } else if (e.e === 'miss' && !e.late) sfx.miss(); else if (e.e === 'kill') sfx.kill();
     else if (e.e === 'merge') { sfx.merge(); toast(`${PARTS[e.t].n} merged to level ${ROM[e.l]}`); }
-    else if (e.e === 'gift') { if (e.full) toast('A part was forged, but your bench is full'); else { sfx.gift(); toast(`A ${PARTS[e.t].n} was forged for you`); drawPanel(e.id); } }
-    else if (e.e === 'wave') { sfx.horn(); banner(`Wave ${e.n}`, e.n === WAVES ? 'The Grave Colossus is coming' : e.n === 5 ? 'A Bone Captain leads this one' : ''); }
+    else if (e.e === 'buy') sfx.coin();
+    else if (e.e === 'wave') { sfx.horn(); banner(`Wave ${e.n}`, e.n === WAVES ? 'The Grave Colossus is coming' : e.n === 5 ? 'A Bone Captain leads this one' : e.n === 4 ? 'Armoured warriors: Bodkin Heads cut through armour' : e.n > WAVES && e.n % 5 === 0 ? 'A Grave Colossus is coming' : ''); }
     else if (e.e === 'boom') sfx.boom();
-    else if (e.e === 'cleared') { if (e.n < WAVES) { sfx.cleared(); banner('Wave held', 'The wall is repaired a little'); } }
+    else if (e.e === 'cleared') { sfx.cleared(); if (!(e.n === WAVES && !run.endless)) banner('Wave held', `+${e.gold} gold. The wall is repaired a little`); }
     else if (e.e === 'won') endRun(true); else if (e.e === 'lost') endRun(false);
   }
   run.ev.length = 0;
 }
+function shardsFor(r, won) { const held = won && !r.endless ? WAVES : r.wave - 1; return held * DIFFS[r.diff].shards + (won && !r.endless ? WIN_SHARDS[r.diff] : 0); }
+let paidWaves = 0;
 function endRun(won) {
-  const d = run.diff; meta.best[d] = Math.max(meta.best[d] || 0, won ? WAVES : run.wave - 1); if (won) meta.wins[d] = (meta.wins[d] || 0) + 1; saveMeta(); store.del(RUN_KEY);
-  won ? sfx.win() : sfx.lose(); aiming = false; $('aimTip').classList.remove('on');
-  setTimeout(() => { $('endH').textContent = won ? 'Victory' : 'The wall fell'; $('endP').textContent = won ? `Greenvale is safe on ${DIFFS[d].n}.` : `The dead broke through on wave ${run.wave}.`; $('endW').textContent = won ? WAVES : run.wave - 1; $('endK').textContent = run.kills; $('endO').classList.add('on'); }, won ? 1200 : 900);
+  const d = run.diff; aiming = false; $('aimTip').classList.remove('on');
+  // shards: endless runs already got paid for waves 1-10 when they were won
+  const held = won ? WAVES : run.wave - 1; let sh = won ? shardsFor(run, true) : Math.max(0, held - (run.endless ? WAVES : 0)) * DIFFS[d].shards;
+  meta.shards += sh; meta.best[d] = Math.max(meta.best[d] || 0, held);
+  if (run.endless) meta.endless[d] = Math.max(meta.endless[d] || 0, held);
+  if (won) meta.wins[d] = (meta.wins[d] || 0) + 1; saveMeta();
+  store.del(RUN_KEY);
+  won ? sfx.win() : sfx.lose();
+  setTimeout(() => {
+    $('endH').textContent = won ? 'Victory' : 'The wall fell'; $('endP').textContent = won ? `Greenvale is safe on ${DIFFS[d].n}.` : run.endless ? `Your endless run ended on wave ${run.wave}.` : `The dead broke through on wave ${run.wave}.`;
+    $('endW').textContent = held; $('endK').textContent = run.kills; $('endS').textContent = sh ? `+${sh} rune shards for the Workshop` : '';
+    $('endlessB').style.display = won ? '' : 'none'; $('endO').classList.add('on');
+  }, won ? 1200 : 900);
 }
-$('againB').onclick = () => { $('endO').classList.remove('on'); startRun(Gm.newRun(run.diff)); };
-$('homeB').onclick = () => { $('endO').classList.remove('on'); showHome(); };
+$('endlessB').onclick = () => { $('endO').classList.remove('on'); Gm.goEndless(run); refreshPhase(); drawPanel(); saveRun(); banner('Endless', 'How long can the wall hold?'); };
+$('againB').onclick = () => { $('endO').classList.remove('on'); store.del(RUN_KEY); startRun(Gm.newRun(run.diff, undefined, meta.up)); };
+$('homeB').onclick = () => { $('endO').classList.remove('on'); if (run.phase === 'won') store.del(RUN_KEY); showHome(); };
+
+/* ---------------- Workshop and Book ---------------- */
+function drawWorkshop() {
+  $('shN').textContent = meta.shards;
+  $('wsL').innerHTML = WORKSHOP.map(u => { const lv = meta.up[u.id] || 0, max = lv >= u.max, cost = u.cost[lv];
+    return `<div class="li"><div class="tx"><b>${u.n}${u.max > 1 ? ` ${lv}/${u.max}` : lv ? ' (owned)' : ''}</b><small>${u.txt}</small></div><button data-u="${u.id}" ${max || meta.shards < cost ? 'disabled' : ''}>${max ? 'Done' : cost + ' shards'}</button></div>`; }).join('') + '<p style="font-size:12px">Upgrades start with your next new run.</p>';
+}
+$('wsL').addEventListener('click', (e) => { const b = e.target.closest('button[data-u]'); if (!b || b.disabled) return; const u = WORKSHOP.find(q => q.id === b.dataset.u), lv = meta.up[u.id] || 0; if (lv >= u.max || meta.shards < u.cost[lv]) return; meta.shards -= u.cost[lv]; meta.up[u.id] = lv + 1; saveMeta(); sfx.merge(); drawWorkshop(); showHome(); $('wsO').classList.add('on'); });
+$('wsB').onclick = () => { drawWorkshop(); $('wsO').classList.add('on'); sfx.click(); };
+$('wsX').onclick = () => { $('wsO').classList.remove('on'); showHome(); };
+function drawBook() {
+  const ic = (t) => `<span class="ic2" style="background:${PARTS[t].bg}"><svg viewBox="0 0 100 100" width="32" height="32">${ICON[t]}</svg></span>`;
+  $('bookL').innerHTML = `<h4>Combos ${Object.keys(meta.found).length}/${COMBOS.length}</h4>` + COMBOS.map(c => meta.found[c.id] ? `<div class="li">${ic(c.a)}${ic(c.b)}<div class="tx"><b>${c.n}</b><small>${PARTS[c.a].n} touching ${PARTS[c.b].n}: ${c.txt}</small></div></div>` : `<div class="li un"><span class="ic2" style="background:#333">?</span><div class="tx"><b>Unknown combo</b><small>Try putting different parts side by side</small></div></div>`).join('')
+    + `<h4>Parts ${Object.keys(meta.seen).length}/${Object.keys(PARTS).length}</h4>` + Object.keys(PARTS).map(t => meta.seen[t] ? `<div class="li">${ic(t)}<div class="tx"><b>${PARTS[t].n}</b><small>${PARTS[t].txt(Gm.partValue({ t, l: 1 }))} at level I</small></div></div>` : `<div class="li un"><span class="ic2" style="background:#333">?</span><div class="tx"><b>Not found yet</b><small>Look for it in the shop</small></div></div>`).join('');
+}
+$('bookB').onclick = () => { drawBook(); $('bookO').classList.add('on'); sfx.click(); };
+$('bookX').onclick = () => $('bookO').classList.remove('on');
 
 /* ---------------- pause and settings ---------------- */
 function openPause() { if (screen !== 'run') return; paused = true; $('pauseO').classList.add('on'); drawToggles(); }
@@ -207,7 +275,7 @@ function tick(dt) {
       if (run.special >= 1 && !meta.hints.shot) hint('shot', 'Runeshot is ready: tap it, then tap the path'); }
     else if (run.ev.length) flushEvents();
     world.sync(run, dt * (run.phase === 'fight' ? meta.speed : 1), draw);
-  } else if (world) world.sync(null, dt);
+  } else if (world) world.sync(null, dt, draw);
 }
 function frame(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; tick(dt); requestAnimationFrame(frame); }
 
@@ -233,6 +301,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
   await document.fonts?.load('20px Cinzel').catch(() => { });
   showHome(); $('load').classList.add('gone'); setTimeout(() => $('load').remove(), 600);
   if (!TEST) requestAnimationFrame(frame); else world.sync(null, .016);
-  window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s) => startRun(Gm.newRun(d || 'normal', s)), home: showHome, layout,
-    tick(sec, dt = 1 / 30, quick) { draw = !quick; for (let t = 0; t < sec; t += dt) tick(dt); draw = true; world.render(); }, bot(skill = 1) { if (run.phase === 'forge') { forgeTurn(run, skill); flushEvents(); drawPanel(); refreshPhase(); } else { fightTurn(run, skill); if (run.ev.some(e => e.e === 'gift')) { arrange(run, skill); drawPanel(); } } } };
+  window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s, up) => startRun(Gm.newRun(d || 'normal', s, up || meta.up)), home: showHome, layout,
+    tick(sec, dt = 1 / 30, quick) { draw = !quick; for (let t = 0; t < sec; t += dt) tick(dt); draw = true; world.render(); },
+    bot(skill = 1) { if (run.phase === 'forge') { forgeTurn(run, skill); flushEvents(); drawPanel(); refreshPhase(); } else if (run.phase === 'fight') { fightTurn(run, skill); } } };
 })();
