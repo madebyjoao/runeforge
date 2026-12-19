@@ -1,5 +1,5 @@
 // Runeforge: every number the game uses lives here.
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 export const COLS = 6, ROWS = 4, BENCH = 5, WAVES = 10, MAXL = 5;
 export const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
 // level multipliers for a part's effect
@@ -151,7 +151,7 @@ export const WIN_SHARDS = { easy: 5, normal: 10, hard: 15, legend: 20 };
 // The castle yard behind the wall (x across, z away from the wall). Played between waves; no timers.
 // pad: where you stand. cost: gold to build (0 = there from the start). needs: built first.
 export const YARD = {
-  bounds: { x0: -10, x1: 10, z0: 4.2, z1: 40, fenceZ: 22.4, gate: 2.2 },
+  bounds: { x0: -10, x1: 10, z0: 4.2, z1: 61, fenceZ: 22.4, villageZ: 41.4, gate: 2.2 },
   chest:   { n: 'Loot Chest',  pad: [-2.6, 5.2],  model: 'Chest',     at: [-2.6, 4.2],  cost: 0 },
   ladder:  { n: 'Ballista',    pad: [2.8, 7.1],   model: null,        at: [2.8, 3.4],   cost: 0, txt: 'Bring forged parts here' },
   market:  { n: 'Merchant',    pad: [-6.2, 9],    model: 'Market',    at: [-8.2, 9],    cost: 0, txt: 'The shop' },
@@ -161,9 +161,17 @@ export const YARD = {
   mason:   { n: 'Mason',       pad: [5.4, 13.6],  model: 'Mason',     at: [8, 14],      cost: 10, txt: '1 ore repairs 3 wall' },
   fletch:  { n: 'Fletcher',    pad: [-5.2, 18.4], model: 'Archery',   at: [-7.8, 19],   cost: 16, txt: '+10% damage' },
   altar:   { n: 'Rune Altar',  pad: [5.2, 18.4],  model: 'Church',    at: [7.8, 19],    cost: 20, txt: 'Runeshot charges 30% faster' },
-  helper:  { n: 'Apprentice',  pad: [2.6, 18.9],  model: 'Tavern',    at: [3.8, 21],    cost: 25, txt: 'Brings in loot and feeds the forge' },
-  mine2:   { n: 'Deeper Mine', pad: [8.4, 11.6],  model: null,        cost: 14, needs: 'mine', txt: '+3 ore every wave' },
-  forge2:  { n: 'Master Smith', pad: [-3.4, 15.2], model: null,       cost: 22, needs: 'forge', txt: 'Forged parts can be level II' },
-  fletch2: { n: 'Steel Fletching', pad: [-3.2, 19.8], model: null,    cost: 30, needs: 'fletch', txt: '+10% more damage' },
+  helper:  { n: "Workers' Lodge", pad: [2.6, 18.9], model: 'Tavern',  at: [3.8, 21],    cost: 14, txt: 'A worker carries for you' },
 };
+// station levels I-III: upgrade costs and what each level gives
+export const LEVELS = {
+  mine:   { up: [12, 22], txt: ['4 ore a wave', '7 ore a wave', '10 ore a wave'], ore: [0, 3, 6] },
+  forge:  { up: [20, 32], txt: ['Parts are level I', '30% are level II', '60% are level II'], l2: [0, .3, .6] },
+  mason:  { up: [8, 14],  txt: ['1 ore fixes 3 wall', '1 ore fixes 5 wall', '1 ore fixes 7 wall'], fix: [3, 5, 7] },
+  pack:   { up: [8, 14],  txt: ['Carry 20', 'Carry 30', 'Carry 40'], cap: [20, 30, 40] },
+  fletch: { up: [24, 36], txt: ['+10% damage', '+20% damage', '+30% damage'], dmg: [.1, .2, .3] },
+  altar:  { up: [22, 34], txt: ['Runeshot 30% faster', '50% faster', '70% faster'], spec: [30, 50, 70] },
+};
+// workers from the Lodge: the first comes with it; more need houses in the village
+export const WORK = { hire: [0, 16, 26], speed: 2.8, carry: 6 };
 export const YARD_RULES = { cap: 10, capBig: 20, forgeOre: 3, masonWall: 3, table: 4, oreBase: 4, oreMax: 30 };

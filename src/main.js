@@ -1,5 +1,5 @@
 // Runeforge: screens, the parts grid, the shop, input, saves, Workshop, Book, updates.
-import { VERSION, WAVES, ROM, SHAPES, PARTS, COMBOS, STATS, DIFFS, ENEMIES, MAXL, WORKSHOP, WIN_SHARDS, YARD } from './data.js';
+import { VERSION, WAVES, ROM, SHAPES, PARTS, COMBOS, STATS, DIFFS, ENEMIES, MAXL, WORKSHOP, WIN_SHARDS, YARD, LEVELS } from './data.js';
 import * as Gm from './game.js';
 import { forgeTurn, fightTurn, arrange } from './bot.js';
 import { loadModels, makeWorld } from './world.js';
@@ -83,7 +83,7 @@ $('playB').onclick = () => { unlock(); marchArmed = false; drawRealm(); $('realm
 $('realmX').onclick = () => { $('realmO').classList.remove('on'); showHome(); };
 $('marchB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !marchArmed) { marchArmed = true; $('marchB').textContent = 'Tap again to replace your saved run'; return; }
   meta.region = pick.region; meta.diff = pick.diff; meta.frame = pick.frame; saveMeta(); $('realmO').classList.remove('on');
-  startRun(Gm.newRun(pick.diff, undefined, meta.up, { region: pick.region, frame: pick.frame, legend: pick.legend })); };
+  startRun(Gm.newRun(pick.diff, undefined, meta.up, { region: pick.region, frame: pick.frame, legend: pick.legend, ...supplies() })); };
 $('contB').onclick = () => { unlock(); const r = Gm.load(store.get(RUN_KEY)); if (r) startRun(r); };
 /* ---------------- trophies ---------------- */
 let doneSeen = new Set(M.TROPHIES.filter(T => M.trophyState(meta, T).done).map(T => T.id));
@@ -281,10 +281,12 @@ function flushEvents() {
     else if (e.e === 'deliver') { drawPanel(e.id); hint('place', 'Drag the new parts from the bench onto the grid. Tap Parts any time to see the ballista.'); }
     else if (e.e === 'repair') { hud(); }
     else if (e.e === 'bank') toast(`${e.gold} gold from the Loot Chest was added`);
-    else if (e.e === 'helperGold') toast(`Your Apprentice brought in ${e.gold} gold`);
+    else if (e.e === 'upgraded') { sfx.merge(); banner(`${YARD[e.id].n} ${ROM[e.l]}`, LEVELS[e.id].txt[e.l - 1]); world.yardEvent('built', e.id); drawStats(); hud(); }
+    else if (e.e === 'hired') { M.best(meta, 'workers', e.i + 1); trophyCheck(); if (e.i) { sfx.merge(); banner('New worker', 'They carry loot, ore and parts for you'); } }
+    else if (e.e === 'workGold') { sfx.coin(); hud(); }
     else if (e.e === 'wave') { sfx.horn(); banner(e.n === 1 ? REGIONS.find(q => q.id === run.region).n : `Wave ${e.n}`, e.n === 1 ? `Wave 1 of ${WAVES}` : e.n === WAVES ? `${ENEMIES[REGIONS.find(q => q.id === run.region).boss].n} is coming` : e.n === 5 ? 'A Bone Captain leads this one' : e.n === 4 ? 'Armoured warriors: Bodkin Heads cut through armour' : e.n > WAVES && e.n % 5 === 0 ? 'A Grave Colossus is coming' : ''); }
     else if (e.e === 'boom') sfx.boom();
-    else if (e.e === 'cleared') { for (const he of Hm.newDay(meta.home)) { if (he.e === 'visitor') setTimeout(() => toast(`${Hm.VISITORS.find(v => v.id === he.v.who).n} is waiting at the Homestead`, 3000), 1900); } saveMeta(); sfx.cleared(); if (!(e.n === WAVES && !run.endless)) banner('Wave held', `+${e.gold} gold. The wall is repaired a little`); }
+    else if (e.e === 'cleared') { for (const he of Hm.newDay(meta.home)) { if (he.e === 'rent') meta.coins += he.coins; if (he.e === 'visitor') setTimeout(() => toast(`${Hm.VISITORS.find(v => v.id === he.v.who).n} is waiting at the Homestead`, 3000), 1900); } saveMeta(); sfx.cleared(); if (!(e.n === WAVES && !run.endless)) banner('Wave held', `+${e.gold} gold. The wall is repaired a little`); }
     else if (e.e === 'won') endRun(true); else if (e.e === 'lost') endRun(false);
   }
   run.ev.length = 0;
@@ -312,7 +314,7 @@ function endRun(won) {
   }, won ? 1200 : 900);
 }
 $('endlessB').onclick = () => { $('endO').classList.remove('on'); Gm.goEndless(run); refreshPhase(); drawPanel(); saveRun(); banner('Endless', 'How long can the wall hold?'); };
-$('againB').onclick = () => { $('endO').classList.remove('on'); store.del(RUN_KEY); startRun(Gm.newRun(run.diff, undefined, meta.up, { region: run.region, frame: run.frame, legend: run.legend })); };
+$('againB').onclick = () => { $('endO').classList.remove('on'); store.del(RUN_KEY); startRun(Gm.newRun(run.diff, undefined, meta.up, { region: run.region, frame: run.frame, legend: run.legend, ...supplies() })); };
 $('homeB').onclick = () => { $('endO').classList.remove('on'); if (run.phase === 'won') store.del(RUN_KEY); showHome(); };
 
 /* ---------------- Workshop and Book ---------------- */
@@ -355,6 +357,7 @@ addEventListener('pointerup', (e) => { if (joy && e.pointerId === joy.id) joyEnd
 addEventListener('pointercancel', () => joyEnd());
 function yardTick(dt) {
   const v = joy || { vx: 0, vz: 0 }; if (paused || mgOpen()) return; world.moveSmith(v.vx, v.vz, dt); homeTick(dt); drawInv();
+  Gm.workTick(run, dt); actBtn(world.atPad());
   const id = world.atPad(), Y = run.yard; if (id !== lastPad) { padT = .12; if (id === 'market' || id === 'ladder') setPanel(true, true); else if (panelAuto) setPanel(false); if (lastPad === 'market' && $('offer').classList.contains('on')) hideShop(); if (id !== 'market') shopClosedAt = null; lastPad = id; if (id === 'market' && shopClosedAt !== 'market') { showShop(); sfx.click(); hint('shop', 'Buy parts here. They go to your bench below the grid.'); } }
   if (!id || id === 'market') return; padT -= dt; if (padT > 0) return; padT = .07;
   let did = 0; const S0 = YARD[id];
@@ -368,6 +371,16 @@ function yardTick(dt) {
 }
 setInterval(() => { if (yardSave && run && run.phase === 'forge') { yardSave = 0; saveRun(); } fullT -= 1; }, 1000);
 
+
+// the action button over a built station: upgrade it, or hire a worker at the Lodge
+let actFor = null;
+function actBtn(id) {
+  const c = id && run && run.phase === 'forge' ? (id === 'helper' ? Gm.hireCost(run) : Gm.upCost(run, id)) : 0; const key = c ? id + c + (run.gold >= c) : null;
+  if (key === actFor) return; actFor = key; const b = $('actB'); b.classList.toggle('on', !!c); if (!c) return;
+  const l = run.yard.built[id]; b.innerHTML = id === 'helper' ? `<span class="t">Hire a worker<small>${run.yard.workers.length} of ${Math.min(3, run.workMax || 1)} hired</small></span><span class="c">${c}</span>` : `<span class="t">Upgrade to ${ROM[l + 1]}<small>${LEVELS[id].txt[l]}</small></span><span class="c">${c}</span>`; b.classList.toggle('poor', run.gold < c);
+}
+$('actB').onclick = () => { unlock(); const id = world.atPad(); if (!id || !run) return; const ok = id === 'helper' ? Gm.hire(run) : Gm.upgrade(run, id); if (!ok) { sfx.no(); toast('You need more gold'); return; } flushEvents(); hud(); actFor = '#'; yardSave = 1; };
+function supplies() { const o = Hm.takeSupplies(H()); saveMeta(); if (o.gold || o.wall) setTimeout(() => toast(`Village supplies: ${[o.gold && `+${o.gold} gold`, o.wall && `+${o.wall} wall`].filter(Boolean).join(', ')}`, 2600), 1200); return o; }
 
 /* ---------------- the Homestead ---------------- */
 const H = () => meta.home; let lastHome = null, hsFor = null;
@@ -403,10 +416,25 @@ function homeTick() {
     else if (!p.c) seedSheet(i); else toast(`${Hm.CROPS[p.c].n}: ready after ${Hm.CROPS[p.c].days - p.age} more wave${Hm.CROPS[p.c].days - p.age > 1 ? 's' : ''}`);
     return; }
   if (id === 'seeds') return seedsShop(); if (id === 'carpenter') return decorShop(); if (id === 'pen') return penSheet();
-  if (id === 'pond') return openFishing(); if (id === 'inn') return openDice();
+  if (id === 'pond') return openFishing(); if (id === 'inn') return openDice(); if (id === 'builder') return builderSheet(); if (Hm.SHOPS.some(S => S.id === id)) return stallSheet(id);
   if (id[0] === 'v') { const v = h.visitors[+id.slice(1)]; if (!v) return; const r = Hm.give(h, v.id);
     if (r) { meta.coins += r.gold; meta.shards += r.shards; saveMeta(); sfx.win(); banner('Thank you!', `+${r.gold} coins, +${r.shards} rune shard${r.shards > 1 ? 's' : ''}${r.seed ? ', and a ' + r.seed + ' seed' : ''}`); if (screen === 'run') hud(); trophyCheck(); yardSave = 1; }
     else { sfx.no(); toast('Not enough yet: ' + Object.entries(v.req).map(([k, n]) => `${n} ${Hm.ITEMS[k].n.toLowerCase()}`).join(' and ')); } }
+}
+function builderSheet() {
+  const h = H(), lv = Hm.townLevel(h), nx = Hm.nextHouse(h);
+  const rows = Hm.HOUSES.map((Hs, i) => { const built = !!h.houses[Hs.id], next = nx === Hs, need = Object.entries(Hs.need).map(([k, n]) => `${icon(k)}${Math.min(h.inv[k], n)}/${n}`).join(' ');
+    return { n: `${Hs.n} for ${Hs.who}`, txt: built ? `${Hs.who} lives here. ${Hm.TOWN[i]}` : next ? `${need} · then: ${Hm.TOWN[i]}` : `After the ${Hm.HOUSES[i - 1].n.toLowerCase()}. Then: ${Hm.TOWN[i]}`, price: built ? 'Built' : Hs.coins, done: built, dis: !built && !Hm.canHouse(h, Hs, meta.coins),
+      go: () => { if (built) return; if (!next) { sfx.no(); toast('Build the houses in order'); return; } const c = Hm.buildHouse(h, Hs.id, meta.coins); if (!c) { sfx.no(); toast(meta.coins < Hs.coins ? 'Not enough coins' : 'Not enough goods yet'); return; }
+        meta.coins -= c; saveMeta(); sfx.win(); hsClose(); banner(`${Hs.who} moves in`, Hm.TOWN[i]); trophyCheck(); if (run && screen === 'run') { run.workMax = Math.max(run.workMax || 1, Hm.workersFor(h)); hud(); } } }; });
+  hsOpen('builder', `Village level ${lv}`, `Build houses with coins and goods from your farm. Every villager pays ${Hm.RENT} coin a wave and can work in your yard (${Hm.workersFor(h)} worker${Hm.workersFor(h) > 1 ? 's' : ''} now).`, rows);
+}
+function stallSheet(id) {
+  const h = H(), S0 = Hm.SHOPS.find(q => q.id === id), lv = Hm.townLevel(h);
+  if (lv < S0.lv) { hsOpen(id, 'Empty stall', `This stall opens at village level ${S0.lv}. Build houses at the Builder.`, []); return; }
+  const have = id === 'rune' ? 0 : h.supplies[id], left = id === 'rune' ? 2 - h.runesToday : 1;
+  hsOpen(id, S0.n, id === 'rune' ? 'The Rune Trader sells 2 shards a wave.' : 'Supplies are used when your next run starts.', [{ icon: '', n: S0.n, txt: have ? 'Packed for your next run' : left ? S0.txt : 'Sold out until the next wave', price: have ? 'Packed' : S0.coins, done: !!have, dis: !have && (!left || meta.coins < S0.coins),
+    go: () => { if (have) return; const c = Hm.buySupply(h, id, meta.coins); if (!c) { sfx.no(); toast(left ? 'Not enough coins' : 'Sold out'); return; } meta.coins -= c; if (id === 'rune') { meta.shards++; toast('+1 rune shard'); } saveMeta(); sfx.coin(); stallSheet(id); } }]);
 }
 const mgOpen = () => $('fishO').classList.contains('on') || $('diceO').classList.contains('on');
 /* fishing: cast, wait for the bite, reel in fast */

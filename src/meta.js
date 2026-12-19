@@ -1,6 +1,6 @@
 // Long-term progress: stars per region, frames, Legend tiers, trophies.
 import { REGIONS, FRAMES, COMBOS } from './data.js';
-import { FISH, charm } from './home.js';
+import { FISH, charm, townLevel } from './home.js';
 
 // stars: a win on Easy, Normal and Hard in a region (a harder win also gives the easier stars)
 export const starsIn = (meta, reg) => { const w = (meta.rwins || {})[reg] || {}; return w.hard || w.legend ? 3 : w.normal ? 2 : w.easy ? 1 : 0; };
@@ -39,6 +39,9 @@ export const TROPHIES = [
   { id: 'visit10',  n: 'Good Host',        txt: 'Help 10 visitors',                goal: 10,   of: m => (m.home && m.home.totalVisits) || 0, shards: 8 },
   { id: 'harvest30', n: 'Green Thumb',     txt: 'Harvest 30 times',                goal: 30,   of: m => st(m, 'harvests'),    shards: 6 },
   { id: 'charm40',  n: 'Pretty Place',     txt: 'Reach 40 charm',                  goal: 40,   of: m => m.home ? charm(m.home) : 0, shards: 10 },
+  { id: 'house1',   n: 'Neighbours',       txt: 'Build a house in the village',    goal: 1,    of: m => m.home ? townLevel(m.home) : 0, shards: 6 },
+  { id: 'village',  n: 'Village Founder',  txt: 'Build all 6 houses',              goal: 6,    of: m => m.home ? townLevel(m.home) : 0, shards: 25 },
+  { id: 'crew',     n: 'Foreman',          txt: 'Have 3 workers in one run',       goal: 3,    of: m => st(m, 'workers'),     shards: 8 },
   { id: 'dice5',    n: 'Lucky Bones',      txt: 'Win 5 dice games',                goal: 5,    of: m => st(m, 'diceWins'),    shards: 6 },
 ];
 export const trophyState = (m, T) => { const cur = Math.min(T.goal, T.of(m)); return { cur, done: cur >= T.goal, claimed: !!(m.tro || {})[T.id] }; };

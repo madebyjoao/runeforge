@@ -170,6 +170,12 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
 #joy.on{display:block}
 .pl{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;gap:1px;padding:3px 8px;border-radius:9px;background:rgba(18,21,27,.72);border:1px solid rgba(232,194,113,.45);font-size:11px;color:#e9dfc8;white-space:nowrap;pointer-events:none;transition:background .2s}
 .pl b{font:900 11px Cinzel,serif;color:#fff}.pl .c{font:900 13px Nunito;color:#ffe08a}.pl .c::before{content:'';display:inline-block;width:11px;height:11px;margin-right:3px;border-radius:50%;background:#e8b83a;border:1.5px solid #7a5a12;vertical-align:-1px}
+#actB{position:absolute;left:50%;bottom:calc(74px + var(--pb,0px));transform:translateX(-50%);z-index:5;display:none;align-items:center;gap:8px;padding:8px 16px;border-radius:14px;border:1.5px solid #ffe08a;background:linear-gradient(180deg,#3d6b3a,#244a23);color:#fff;font:900 15px Cinzel,serif;box-shadow:0 4px 0 #13290f,0 8px 18px rgba(0,0,0,.35);white-space:nowrap}
+#actB.on{display:flex}.hson #actB,.shopon #actB,.panelon #actB{display:none!important}#actB .t{display:flex;flex-direction:column;align-items:flex-start;line-height:1.1}#actB small{font:700 11px Nunito;opacity:.85}#actB:active{transform:translateX(-50%) translateY(3px)}
+#actB .c{font:900 16px Nunito;color:#ffe08a}#actB .c::before{content:'';display:inline-block;width:13px;height:13px;margin-right:4px;border-radius:50%;background:#e8b83a;border:1.5px solid #7a5a12;vertical-align:-2px}
+#actB.poor{background:linear-gradient(180deg,#4a4a4a,#2c2c2c);border-color:#9a8a6a}
+.pl .lv{font:900 10px Nunito;font-style:normal;color:#1a1408;background:#e8c271;border-radius:5px;padding:0 4px;margin-left:3px;vertical-align:1px}
+.pl.nm{padding:1px 7px;background:rgba(18,21,27,.6);border-color:rgba(255,255,255,.25)}
 .pl.on{background:rgba(120,90,30,.9);border-color:#ffe08a}.pl.goal{border:2px solid #ffd25a;box-shadow:0 0 12px rgba(255,210,90,.6);animation:gl 1s ease-in-out infinite}@keyframes gl{50%{box-shadow:0 0 2px rgba(255,210,90,.2)}}
 #offer .row #closeS{min-width:72px}
 .ii{display:inline-block;width:15px;height:15px;vertical-align:-3px;margin-right:1px;background-size:contain;background-repeat:no-repeat}
@@ -278,6 +284,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
   <div id="joy"><i></i></div>
   <button class="hud" id="partsB" aria-label="Ballista parts"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="6" height="6" rx="1.5" fill="#e8c271"/><rect x="9" y="4" width="6" height="6" rx="1.5" fill="#e8c271" opacity=".6"/><rect x="16" y="4" width="6" height="6" rx="1.5" fill="#e8c271"/><rect x="2" y="11" width="6" height="6" rx="1.5" fill="#e8c271" opacity=".6"/><rect x="9" y="11" width="13" height="6" rx="1.5" fill="#e8c271"/></svg>Parts<em id="partsN"></em></button>
   <div id="inv"></div>
+  <button id="actB"></button>
   <div id="visitTop"><button class="big2 sm" id="visitX">Back</button></div>
   <div id="hs"><h3 id="hsH"></h3><p id="hsP"></p><div id="hsL"></div><button class="big2 sm" id="hsX">Close</button></div>
   <div id="offer"><h3>Forge shop</h3><div id="cards"></div><div class="full" id="full"></div><div class="row"><button id="closeS" class="big2 sm">Close</button><button id="rerollB" class="big2 sm">Reroll</button><button id="goB" class="big sm">Start wave 1</button></div></div>

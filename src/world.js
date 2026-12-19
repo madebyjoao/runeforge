@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SU from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { ENEMIES, PATH, SPECIAL, PARTS, YARD, YARD_RULES } from './data.js';
-import { HOME_POS, CROPS, ANIMALS, DECOR, VISITORS, FISH, ripe, canGive, ITEMS } from './home.js';
+import { ENEMIES, PATH, SPECIAL, PARTS, YARD, YARD_RULES, LEVELS, WORK, ROM } from './data.js';
+import { HOME_POS, CROPS, ANIMALS, DECOR, VISITORS, FISH, ripe, canGive, ITEMS, HOUSES, SHOPS, VILLAGE, townLevel, nextHouse, canHouse } from './home.js';
 import { front, ballistaPos } from './game.js';
 
 export async function loadModels(url, onProgress) {
@@ -314,7 +314,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   const f0 = fit(G.Fence.scene.clone(), 1.1), fs = new THREE.Box3().setFromObject(f0).getSize(new THREE.Vector3()), fRot = fs.z > fs.x ? Math.PI / 2 : 0, fLen = Math.max(fs.x, fs.z) * .97;
   const fence = (x, z, rot) => { const f = shadows(fit(G.Fence.scene.clone(), 1.1)); f.rotation.y = fRot + rot; f.position.set(x, 0, z); yardG.add(f); };
   for (let z = B.z0 - .2 + fLen / 2; z < B.z1 + 1.2; z += fLen) { fence(B.x0 - .6, z, Math.PI / 2); fence(B.x1 + .6, z, Math.PI / 2); }
-  for (const fz of [B.fenceZ, B.z1 + 1.4]) for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > B.gate + .3) fence(x, fz, 0);
+  for (const fz of [B.fenceZ, B.villageZ, B.z1 + 1.4]) for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > B.gate + .3) fence(x, fz, 0);
   // a sandy path through the Homestead
   const pathH = new THREE.Mesh(new THREE.PlaneGeometry(2.6, B.z1 - B.fenceZ + 2), new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 })); pathH.rotation.x = -Math.PI / 2; pathH.position.set(0, .022, (B.fenceZ + B.z1) / 2 + .6); pathH.receiveShadow = true; yardG.add(pathH);
   // stairs up to the ballista
@@ -376,7 +376,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     if (mv > .05) { let nx = smith.position.x + vx * sp * dt, nz = smith.position.z + vz * sp * dt;
       for (const o of solids) { const dx = nx - o.x, dz = nz - o.z, d = Math.hypot(dx, dz), m = o.r + .45; if (d < m && d > 1e-4) { nx = o.x + dx / d * m; nz = o.z + dz / d * m; } }
       // the fence between yard and Homestead: only the gate lets you through
-      const fz = B.fenceZ, oz = smith.position.z; if (Math.abs(nx) > B.gate - .1 && ((oz <= fz - .4 && nz > fz - .4) || (oz >= fz + .4 && nz < fz + .4))) nz = oz;
+      const oz = smith.position.z; for (const fz of [B.fenceZ, B.villageZ]) if (Math.abs(nx) > B.gate - .1 && ((oz <= fz - .4 && nz > fz - .4) || (oz >= fz + .4 && nz < fz + .4))) nz = oz;
       for (const b of boxes) { if (nx > b.x0 - .45 && nx < b.x1 + .45 && nz > b.z0 - .45 && nz < b.z1 + .45) { const ox = smith.position.x, oz2 = smith.position.z; if (!(ox > b.x0 - .45 && ox < b.x1 + .45)) nx = ox; else nz = oz2; } }
       smith.position.x = Math.max(B.x0, Math.min(B.x1, nx)); smith.position.z = Math.max(B.z0, Math.min(B.z1, nz));
       const want = Math.atan2(vx, vz); let d = want - sYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sYaw += d * Math.min(1, dt * 14); }
@@ -403,13 +403,37 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     else if (e === 'built') { const g = station[n]; if (g) { g.userData.pop = 0; } const p = padP(n); for (let q = 0; q < 16; q++) dust(p, 1, 0xd9c49a); flashT = 1; }
     else if (e === 'forged') { for (let q = 0; q < 10; q++) puff(V(YARD.forge.at[0] + 1, 1.3, YARD.forge.at[1] + 1), V(rnd(3), 2 + Math.random() * 2, rnd(3)), .5, .25, .06, 0xffe0a0, 0xff6a10); }
   }
+
+  const upCostOf = (Y, id) => { const l = Y.built[id] || 0; return LEVELS[id] && l >= 1 && l < 3 ? LEVELS[id].up[l - 1] : 0; };
+  const hireOf = (r) => { const n = r.yard.workers.length; return r.yard.built.helper && n < Math.min(WORK.hire.length, r.workMax || 1) ? WORK.hire[n] : 0; };
+  // workers: villagers who carry between stations (the rules move them; this draws them)
+  const WLOOK = ['Rogue_Hooded', 'Knight', 'Mage'], workersM = [];
+  function workerM(i) {
+    if (workersM[i]) return workersM[i]; if (!HG) return null;
+    const o = SU.clone(HG[WLOOK[i] || 'Ranger'].scene); const g = shadows(fit(o, 1.55), true, false); const mx = new THREE.AnimationMixer(o);
+    const idle = mx.clipAction(clip('M', 'Idle_A')), run = mx.clipAction(clip('M', 'Walking_A')); idle.play(); run.play();
+    const st = new THREE.Group(); st.position.set(0, 1.05, .3); g.add(st); yardG.add(g);
+    return (workersM[i] = { g, mx, idle, run, st, key: '', px: null, pz: null });
+  }
+  function syncWorkers(Y, dt) {
+    const ws = Y.workers || []; workersM.forEach((m, i) => { if (m) m.g.visible = i < ws.length; });
+    ws.forEach((w, i) => { const m = workerM(i); if (!m) return;
+      const px = m.px ?? w.x, pz = m.pz ?? w.z, dx = w.x - px, dz = w.z - pz, mv = Math.hypot(dx, dz) > .002; m.px = w.x; m.pz = w.z;
+      m.g.position.set(w.x, 0, w.z); if (mv) { const want = Math.atan2(dx, dz); let d = want - m.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.g.rotation.y += d * Math.min(1, dt * 12); }
+      m.run.setEffectiveWeight(mv ? 1 : 0); m.idle.setEffectiveWeight(mv ? 0 : 1); m.mx.update(dt);
+      const key = w.gold + '|' + w.ore + '|' + w.crates.length; if (key !== m.key) { m.key = key; m.st.clear(); let y = 0;
+        for (let k = 0; k < w.crates.length; k++) { const c = crateTpl.clone(); c.position.y = y; m.st.add(c); y += .42; }
+        for (let k = 0; k < w.ore; k++) { const o2 = new THREE.Mesh(ingotGeo, ingotM); o2.position.y = y + .08; o2.rotation.y = k * .3; m.st.add(o2); y += .16; }
+        if (w.gold) { const bag = new THREE.Mesh(new THREE.SphereGeometry(.2, 10, 8), new THREE.MeshStandardMaterial({ color: 0x8a6a3a, roughness: .9 })); bag.scale.y = .9; bag.position.y = .15; m.st.add(bag); for (let k = 0; k < 3; k++) { const c = new THREE.Mesh(coinGeo, coinM); c.position.set((k - 1) * .12, .36, 0); c.rotation.x = .4; m.st.add(c); } } } });
+  }
   function syncYard(r, dt) {
     const Y = r.yard;
     for (const [id, S0] of Object.entries(YARD)) {
       if (id === 'bounds') continue; const P = pads[id], built = !!Y.built[id], g = station[id];
       const show = built || !S0.needs || Y.built[S0.needs]; const action = built && id !== 'pack' && id !== 'fletch' && id !== 'altar' && id !== 'helper' && !S0.needs;
-      P.m.visible = show && (action || !built); P.ring.visible = P.m.visible;
-      if (g) { g.visible = built; if (built && g.userData.pop !== undefined) { g.userData.pop += dt; const k = Math.min(1, g.userData.pop / .5); g.scale.setScalar(.3 + .7 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * .12); if (k >= 1) { g.scale.setScalar(1); delete g.userData.pop; } } }
+      const upC = upCostOf(Y, id), hireC = id === 'helper' ? hireOf(r) : 0;
+      P.m.visible = show && (action || !built || !!upC || !!hireC); P.ring.visible = P.m.visible;
+      if (g) { g.visible = built; const base = 1 + .07 * ((Y.built[id] || 1) - 1); if (built && g.userData.lvl !== Y.built[id]) { if (g.userData.lvl) g.userData.pop = .25; g.userData.lvl = Y.built[id]; g.scale.setScalar(base); } if (built && g.userData.pop !== undefined) { g.userData.pop += dt; const k = Math.min(1, g.userData.pop / .5); g.scale.setScalar(base * (.3 + .7 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * .12)); if (k >= 1) { g.scale.setScalar(base); delete g.userData.pop; } } }
       const prog = built ? 0 : (Y.paid[id] || 0) / S0.cost; if (Math.abs(prog - P.prog) > .001) { P.prog = prog; P.ring.geometry.dispose(); P.ring.geometry = new THREE.RingGeometry(.9, 1.02, 40, 1, Math.PI / 2, Math.max(.001, prog * Math.PI * 2)); }
       let txt = '';
       if (P.m.visible) {
@@ -420,6 +444,9 @@ export function makeWorld(cv, host, fxEl, G, opt) {
         else if (id === 'mason') txt = `<b>Mason</b><span>${r.hurt > 0 ? 'Repair wall' : 'Wall is fine'}</span>`;
         else if (id === 'ladder') txt = `<b>To the ballista</b><span>${Y.carry.crates.length ? 'Deliver parts' : 'Parts go here'}</span>`;
         else if (id === 'market') txt = '<b>Merchant</b><span>Shop</span>';
+        else if (id === 'helper') txt = `<b>Workers</b><span>${Y.workers.length} working${hireC ? ` · hire <span class="c">${hireC}</span>` : ''}</span>`;
+        else txt = `<b>${S0.n}</b><span>Upgrade <span class="c">${upC}</span></span>`;
+        if (LEVELS[id] && built) txt = txt.replace('</b>', ` <i class="lv">Lv ${ROM[Y.built[id]]}</i></b>`);
       }
       if (txt !== P.txt) { P.txt = txt; P.lb.innerHTML = txt; P.lb.style.display = txt ? '' : 'none'; }
       if (txt) { const near = id === goalId || (!goalId || atPad() === id) && (Math.hypot(smith.position.x - S0.pad[0], smith.position.z - S0.pad[1]) < 5 || (id === 'chest' && Y.loot >= 1) || (id === 'forge' && Y.table.length > 0)); const up = id === goalId && atPad() !== id; const [sx, sy, sz] = screen(V(S0.pad[0], 0, S0.pad[1] + (up ? -.9 : .85))); P.lb.style.display = near && sz < 1 && sx > -60 && sx < host.clientWidth + 60 ? '' : 'none'; P.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,${up ? '-100%' : '0'})`; P.lb.classList.toggle('on', atPad() === id); P.lb.classList.toggle('goal', id === goalId); }
@@ -427,7 +454,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     pileM.forEach((m, i) => m.visible = i < Y.ore); tableM.forEach((m, i) => m.visible = i < Y.table.length);
     const hot = Y.forgeOre > 0 || Y.table.length > 0; forgeL.intensity = Y.built.forge ? (hot ? 5 + Math.sin(t * 12) * 1.5 : 1.5) : 0;
     if (Y.built.forge && Math.random() < dt * 6) puff(V(YARD.forge.at[0] + .4, 3.6, YARD.forge.at[1] + .2), V(rnd(.3), 1.3, rnd(.3)), 1.6, .5, 1.6, 0x77716a, 0x3a3834, false);
-    setStack(Y.carry); stepFly(dt);
+    setStack(Y.carry); stepFly(dt); syncWorkers(Y, dt);
     goalId = goalOf(r); const here = atPad();
     if (goalId && here !== goalId) { const gp = YARD[goalId].pad, dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz); const k = Math.min(2.3, d * .5);
       goalG.visible = true; goalG.position.set(smith.position.x + dx / d * k, .1, smith.position.z + dz / d * k); goalG.rotation.y = Math.atan2(dx, dz) + Math.PI; goalA.material.opacity = .65 + Math.sin(t * 7) * .3; goalG.scale.setScalar(1.8 + Math.sin(t * 7) * .1); }
@@ -453,6 +480,11 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   const homePads = {}; const hPad = (id, x, z, n) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: padT, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(x, .045, z); homeG.add(m); const lb = document.createElement('div'); lb.className = 'pl'; fxEl.appendChild(lb); homePads[id] = { x, z, m, lb, txt: '', n }; };
   hPad('seeds', ...hp.seeds, 'Seeds'); hPad('carpenter', ...hp.carpenter, 'Carpenter'); hPad('pen', ...hp.pen.pad, 'Animals'); hPad('pond', ...hp.pond.pad, 'Fishing'); hPad('inn', ...hp.inn.pad, 'Inn');
   hp.visitors.forEach(([x, z], i) => hPad('v' + i, x, z - 1.1, 'Visitor'));
+  // the village: lots, the builder, market stalls
+  const VL = VILLAGE; hPad('builder', ...VL.builder, 'Builder'); for (const [id, [x, z]] of Object.entries(VL.stalls)) hPad(id, x + (x < 0 ? 1.7 : -1.7), z, 'Stall');
+  const lotM = new THREE.MeshStandardMaterial({ color: 0x7a6040, roughness: 1 });
+  const lots = VL.lots.map(([x, z], i) => { const m = new THREE.Mesh(new THREE.BoxGeometry(4, .08, 4), lotM); m.position.set(x, .04, z); m.receiveShadow = true; homeG.add(m); const g = new THREE.Group(); g.position.set(x, .08, z); g.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2; homeG.add(g); solids.push({ x, z, r: 1.9, id: 'lot' + i }); const lb = Object.assign(document.createElement('div'), { className: 'pl' }); fxEl.appendChild(lb); return { m, g, lb, txt: '', x, z, key: '', house: null, scaf: null }; });
+  const villagersM = {}; const stallM = {};
   hp.plots.forEach(([x, z], i) => { homePads['p' + i] = { x, z, m: plots[i].m, lb: Object.assign(document.createElement('div'), { className: 'pl' }), txt: '', n: 'Plot' }; fxEl.appendChild(homePads['p' + i].lb); });
   const animals = {}, visitorsM = {}, decorM = {}; let rodM = null, fishShow = null;
   function addHome(H) {
@@ -473,6 +505,29 @@ export function makeWorld(cv, host, fxEl, G, opt) {
       const idle = mx.clipAction(cl('Idle')), walk = mx.clipAction(cl('Walk')), eat = mx.clipAction(cl('Eating')); idle.play(); g.visible = false; homeG.add(g);
       animals[a] = { g, mx, idle, walk, eat, x: (P.x0 + P.x1) / 2 + (a === 'cow' ? 1.2 : -1.2), z: (P.z0 + P.z1) / 2, tx: 0, tz: 0, t: 0, st: 'idle' }; }
     rodM = fitH('FishingRod_Lvl1', 1.4); rodM.visible = false; homeG.add(rodM);
+    // village
+    HOUSES.forEach((Hs, i) => { const L0 = lots[i]; const house = fitH(Hs.model, Hs.h); house.visible = false; house.userData.s0 = house.scale.x; L0.g.add(house); const sc = fitH('scaffolding', 2.4); sc.visible = false; L0.g.add(sc); L0.house = house; L0.scaf = sc; });
+    for (const [id, [x, z]] of Object.entries(VL.stalls)) { const st = fitH('MarketStand_1', 2.2); st.position.set(x, 0, z); st.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2; homeG.add(st); stallM[id] = st; solids.push({ x, z, r: 1, id: 'st_' + id }); }
+    const wl = shadows(fit(SU.clone(G.Well.scene), 2)); wl.position.set(VL.well[0], 0, VL.well[1]); homeG.add(wl); solids.push({ x: VL.well[0], z: VL.well[1], r: .9, id: 'vwell' });
+    for (const [k, h, x, z, r] of [['Crate', .8, -4, 44, .3], ['Crate', .6, -4.4, 44.8, 1], ['Barrow', .8, -3.8, 45.8, 1.2], ['Barrel', .8, 4, 44.2]]) { const o = yprop(k, h, x, z, r); homeG.attach(o); }
+  }
+  function villagerM(i) {
+    let m = villagersM[i]; if (m || !HG) return m; const Hs = HOUSES[i]; const o = SU.clone(HG[Hs.look].scene); const g = shadows(fit(o, 1.7), true, false); const mx = new THREE.AnimationMixer(o);
+    const idle = mx.clipAction(clip('M', 'Idle_A')), run = mx.clipAction(clip('M', 'Walking_A')); idle.play(); run.play(); const [lx, lz] = VL.lots[i]; g.position.set(lx + (lx < 0 ? 2.6 : -2.6), 0, lz); homeG.add(g);
+    const lb = Object.assign(document.createElement('div'), { className: 'pl nm' }); lb.innerHTML = `<b>${Hs.who}</b>`; fxEl.appendChild(lb);
+    return (villagersM[i] = { g, mx, idle, run, lb, tx: g.position.x, tz: g.position.z, t: Math.random() * 3 });
+  }
+  function syncVillage(h, dt, inHome) {
+    const lv = townLevel(h), nx = nextHouse(h);
+    HOUSES.forEach((Hs, i) => { const L0 = lots[i], built = !!(h.houses || {})[Hs.id];
+      if (L0.house) { if (built && !L0.house.visible) { L0.house.visible = true; if (L0.seen) L0.house.userData.pop = 0; } L0.seen = 1; L0.scaf.visible = !built && nx === Hs; const pp = L0.house.userData.pop; if (pp !== undefined) { L0.house.userData.pop += dt; const k = Math.min(1, pp / .6); L0.house.scale.setScalar(L0.house.userData.s0 * (.2 + .8 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * .1)); if (k >= 1) { L0.house.scale.setScalar(L0.house.userData.s0); delete L0.house.userData.pop; } } }
+      const txt = built ? '' : nx === Hs ? `<b>${Hs.n}</b><span>Build it at the Builder</span>` : `<b>Empty lot</b>`;
+      if (txt !== L0.txt) { L0.txt = txt; L0.lb.innerHTML = txt; } const near = Math.hypot(smith.position.x - L0.x, smith.position.z - L0.z) < 6; const [sx, sy, sz] = screen(V(L0.x, 0, L0.z)); L0.lb.style.display = inHome && near && txt && sz < 1 ? '' : 'none'; L0.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,-50%)`;
+      if (built) { const m = villagerM(i); if (m) { m.t -= dt; if (m.t <= 0 && Math.hypot(m.tx - m.g.position.x, m.tz - m.g.position.z) < .2) { m.t = 2 + Math.random() * 4; m.tx = -2.6 + Math.random() * 5.2; m.tz = VL.z0 + 1.6 + Math.random() * (VL.z1 - VL.z0 - 3); if (Math.random() < .35) { const [lx, lz] = VL.lots[i]; m.tx = lx + (lx < 0 ? 2.6 : -2.6); m.tz = lz; } }
+        const dx = m.tx - m.g.position.x, dz = m.tz - m.g.position.z, d = Math.hypot(dx, dz), walk = d > .15 && m.t <= 0; if (walk) { m.g.position.x += dx / d * Math.min(d, dt * 1.3); m.g.position.z += dz / d * Math.min(d, dt * 1.3); m.g.rotation.y = Math.atan2(dx, dz); }
+        m.run.setEffectiveWeight(walk ? 1 : 0); m.idle.setEffectiveWeight(walk ? 0 : 1); m.mx.update(dt);
+        const nr = Math.hypot(smith.position.x - m.g.position.x, smith.position.z - m.g.position.z) < 3.5; const [vx, vy, vz] = screen(m.g.position.clone().setY(2)); m.lb.style.display = inHome && nr && vz < 1 ? '' : 'none'; m.lb.style.transform = `translate(${vx}px,${vy}px) translate(-50%,-100%)`; } } });
+    for (const S0 of SHOPS) { const st = stallM[S0.id]; if (st) st.visible = lv >= S0.lv; }
   }
   function setCrop(i, plot) {
     const P0 = plots[i]; let key = !plot.open ? 'lock' : !plot.c ? 'empty' : plot.c + Math.min(4, ripe(plot) ? 4 : 1 + Math.floor(plot.age / CROPS[plot.c].days * 3));
@@ -496,6 +551,10 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     showLb(homePads.carpenter, '<b>Carpenter</b><span>Decorations</span>', here === 'carpenter');
     const pr = h.pen.wool + h.pen.milk; showLb(homePads.pen, `<b>Animals</b><span>${pr ? pr + ' ready' : Object.keys(h.animals).length ? 'Feed them corn' : 'Buy an animal'}</span>`, here === 'pen');
     showLb(homePads.pond, `<b>Fishing</b><span>${h.casts ? h.casts + ' cast' + (h.casts > 1 ? 's' : '') + ' left' : 'Fish are shy'}</span>`, here === 'pond');
+    const lv = townLevel(h), nh = nextHouse(h);
+    showLb(homePads.builder, `<b>Builder</b><span>${nh ? 'Next: ' + nh.n : 'Village complete'} · level ${lv}</span>`, here === 'builder');
+    for (const S0 of SHOPS) showLb(homePads[S0.id], lv >= S0.lv ? `<b>${S0.n}</b><span class="c">${S0.coins}</span>` : `<b>Stall</b><span>Town level ${S0.lv}</span>`, here === S0.id);
+    syncVillage(h, dt, inHome);
     showLb(homePads.inn, `<b>Inn</b><span>${h.dice ? 'Dice: ' + h.dice + ' games' : 'Closed till next wave'}</span>`, here === 'inn');
     // decorations
     for (const [id, d] of Object.entries(decorM)) { const on = !!h.decor[id]; if (on !== d.on) { d.on = on; d.g.visible = on; const si = solids.findIndex(s0 => s0.id === 'd_' + id); if (on && d.r) { if (si < 0) solids.push({ x: d.x, z: d.z, r: d.r, id: 'd_' + id }); d.g.userData.pop = 0; } } if (d.g.userData.pop !== undefined) { d.g.userData.pop += dt; const k = Math.min(1, d.g.userData.pop / .5); d.g.scale.setScalar(.3 + .7 * k + Math.sin(k * Math.PI) * .15); if (k >= 1) delete d.g.userData.pop; } }
@@ -518,7 +577,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   function homeAt() { for (const [id, P0] of Object.entries(homePads)) { if (id[0] === 'v' && !P0.m.visible) continue; if (Math.hypot(smith.position.x - P0.x, smith.position.z - P0.z) < .9) return id; } return null; }
   function showFish(id) { if (!HG) return; const F = FISH.find(f => f.id === id); const o = SU.clone(HG[F.model].scene); const g = fit(o, .55, true); const mx = new THREE.AnimationMixer(o); const c = HG[F.model].animations.find(a => a.name.endsWith('Out_Of_Water')); if (c) mx.clipAction(c).play(); homeG.add(g); if (fishShow) homeG.remove(fishShow.g); fishShow = { g, mx, t: 0 }; for (let q = 0; q < 12; q++) puff(V(hp.pond.x + 2, .2, hp.pond.z), V(rnd(2), 2 + Math.random() * 2, rnd(2)), .6, .3, .1, 0xcfe8ff, 0x7ab0e0); }
   function setRod(on) { if (!rodM) return; rodM.visible = on; if (on) { rodM.position.set(smith.position.x - .6, .9, smith.position.z); rodM.rotation.set(0, 0, .9); } }
-  function showYard(on) { yardG.visible = true; for (const P of [...Object.values(pads), ...Object.values(homePads)]) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(visitorsM).forEach(m => m.lb.style.display = 'none'); if (!on) Object.values(homePads).forEach(P => { P.txt = '\u0000'; }); if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
+  function showYard(on) { yardG.visible = true; for (const P of [...Object.values(pads), ...Object.values(homePads)]) if (!on) P.lb.style.display = 'none'; if (!on) [...Object.values(visitorsM), ...Object.values(villagersM), ...lots].forEach(m => m.lb.style.display = 'none'); if (!on) Object.values(homePads).forEach(P => { P.txt = '\u0000'; }); if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
   return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { if (v !== view) { view = v; if (v !== 'yard') showYard(false); } }, render: () => R.render(S, cam), R,
     moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId, setLook, setFrame, addHome, homeAt, showFish, setRod, homeReady: () => !!HG,
     reach(id, from) { if (from) smith.position.set(from[0], 0, from[1]); const hpd = homePads[id], gp = hpd ? [hpd.x, hpd.z] : YARD[id].pad, at = () => hpd ? homeAt() : atPad(); for (let i = 0; i < 400; i++) { if (at() === id) return true; const dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz) || 1; moveSmith(dx / d, dz / d, 1 / 30); } return at() === id; }, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
