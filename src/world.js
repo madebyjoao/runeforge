@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SU from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ENEMIES, PATH, SPECIAL, PARTS, YARD, YARD_RULES } from './data.js';
+import { HOME_POS, CROPS, ANIMALS, DECOR, VISITORS, FISH, ripe, canGive, ITEMS } from './home.js';
 import { front, ballistaPos } from './game.js';
 
 export async function loadModels(url, onProgress) {
@@ -17,10 +18,11 @@ export async function loadModels(url, onProgress) {
 }
 function canvasTex(w, h, draw, rep) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); } return t; }
 function srand(s) { return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; }
-function fit(o, h) { const g = new THREE.Group(); g.add(o); let b = new THREE.Box3().setFromObject(o); const sz = b.getSize(new THREE.Vector3()); o.scale.multiplyScalar(h / sz.y); b = new THREE.Box3().setFromObject(o); const c = b.getCenter(new THREE.Vector3()); o.position.x -= c.x; o.position.z -= c.z; o.position.y -= b.min.y; return g; }
+function fit(o, h, precise) { const g = new THREE.Group(); g.add(o); o.updateMatrixWorld(true); let b = new THREE.Box3().setFromObject(o, !!precise); const sz = b.getSize(new THREE.Vector3()); o.scale.multiplyScalar(h / sz.y); o.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(o, !!precise); const c = b.getCenter(new THREE.Vector3()); o.position.x -= c.x; o.position.z -= c.z; o.position.y -= b.min.y; return g; }
 function shadows(o, cast = true, recv = true) { o.traverse(m => { if (m.isMesh) { m.castShadow = cast; m.receiveShadow = recv; } }); return o; }
 
 export function makeWorld(cv, host, fxEl, G, opt) {
+  const homeRef = opt.home || (() => null);
   const low = opt.q === 'low';
   const R = new THREE.WebGLRenderer({ canvas: cv, antialias: !low, powerPreference: 'high-performance' });
   cv.addEventListener('webglcontextlost', (e) => e.preventDefault()); R.setPixelRatio(Math.min(devicePixelRatio, low ? 1.25 : 2)); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05; R.shadowMap.enabled = true; R.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -240,7 +242,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     if (boomRing.visible) { boomRing.userData.t += dt; const k = boomRing.userData.t / .6; boomRing.scale.setScalar(1 + k * SPECIAL.radius * 1.4); boomRing.material.opacity = 1 - k; if (k >= 1) boomRing.visible = false; }
     banners.forEach((b, i) => { const pa = b.geometry.attributes.position; for (let j = 0; j < pa.count; j++) { const y = pa.getY(j); pa.setZ(j, Math.sin(t * 2.4 + y * 2 + i) * .06 * (1 - y)); } pa.needsUpdate = true; });
     aimRing.material.opacity = .55 + Math.sin(t * 8) * .3;
-    if (r && view === 'yard') syncYard(r, dt);
+    if (r && view === 'yard') { syncYard(r, dt); syncHome(homeRef(), r, dt, smith.position.z > YARD.bounds.fenceZ - 3); }
     placeCam(); if (shake > 0) { shake = Math.max(0, shake - dt * 1.6); cam.position.x += rnd(shake * .5); cam.position.y += rnd(shake * .4); }
     if (draw) R.render(S, cam);
   }
@@ -263,19 +265,21 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   /* ================= the castle yard ================= */
   const yardG = new THREE.Group(); S.add(yardG);
   const sandT = canvasTex(256, 256, (x, w, h) => { x.fillStyle = '#b89a6c'; x.fillRect(0, 0, w, h); const r = srand(11); for (let i = 0; i < 3000; i++) { x.fillStyle = r() < .5 ? 'rgba(140,110,70,.45)' : 'rgba(214,190,150,.45)'; x.fillRect(r() * w, r() * h, 2 + r() * 3, 2 + r() * 3); } }, 6);
-  const B = YARD.bounds, court = new THREE.Mesh(new THREE.PlaneGeometry(B.x1 - B.x0 + 1.2, B.z1 - B.z0 + 2), new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 }));
-  court.rotation.x = -Math.PI / 2; court.position.set((B.x0 + B.x1) / 2, .025, (B.z0 + B.z1) / 2 + .4); court.receiveShadow = true; yardG.add(court);
+  const B = YARD.bounds, court = new THREE.Mesh(new THREE.PlaneGeometry(B.x1 - B.x0 + 1.2, B.fenceZ - B.z0 + 1.2), new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 }));
+  court.rotation.x = -Math.PI / 2; court.position.set((B.x0 + B.x1) / 2, .025, (B.z0 + B.fenceZ) / 2 + .2); court.receiveShadow = true; yardG.add(court);
   // fence on three sides
   const f0 = fit(G.Fence.scene.clone(), 1.1), fs = new THREE.Box3().setFromObject(f0).getSize(new THREE.Vector3()), fRot = fs.z > fs.x ? Math.PI / 2 : 0, fLen = Math.max(fs.x, fs.z) * .97;
   const fence = (x, z, rot) => { const f = shadows(fit(G.Fence.scene.clone(), 1.1)); f.rotation.y = fRot + rot; f.position.set(x, 0, z); yardG.add(f); };
   for (let z = B.z0 - .2 + fLen / 2; z < B.z1 + 1.2; z += fLen) { fence(B.x0 - .6, z, Math.PI / 2); fence(B.x1 + .6, z, Math.PI / 2); }
-  for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > 1.6) fence(x, B.z1 + 1.4, 0);
+  for (const fz of [B.fenceZ, B.z1 + 1.4]) for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > B.gate + .3) fence(x, fz, 0);
+  // a sandy path through the Homestead
+  const pathH = new THREE.Mesh(new THREE.PlaneGeometry(2.6, B.z1 - B.fenceZ + 2), new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 })); pathH.rotation.x = -Math.PI / 2; pathH.position.set(0, .022, (B.fenceZ + B.z1) / 2 + .6); pathH.receiveShadow = true; yardG.add(pathH);
   // stairs up to the ballista
   const stairs = new THREE.Group(); for (let i = 0; i < 7; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(1.6, .46, .5), stoneM); st.position.set(0, .23 + i * .46, -i * .42); st.scale.y = 1; st.position.y = (i + .5) * .46; st.scale.set(1, 1, 1); stairs.add(st); const fill = new THREE.Mesh(new THREE.BoxGeometry(1.6, (i + 1) * .46, .42), stoneM); fill.position.set(0, (i + 1) * .23, -i * .42); stairs.add(fill); }
   stairs.position.set(YARD.ladder.at[0], 0, 6.0); shadows(stairs); yardG.add(stairs);
   // stations
   const H = { Chest: 1.1, Market: 3.3, Mine: 3.4, Tent: 2.4, Smithy: 3.8, Mason: 3.8, Archery: 3.2, Church: 5.2, Tavern: 4.2 };
-  const station = {}, solids = [];
+  const station = {}, solids = [], boxes = [];
   for (const [id, S0] of Object.entries(YARD)) {
     if (id === 'bounds' || !S0.model) continue;
     const g = shadows(fit(SU.clone(G[S0.model].scene), H[S0.model] || 3)); const sz = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3());
@@ -328,6 +332,9 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     const sp = 6.2, mv = Math.hypot(vx, vz); sSpeed += ((mv > .05 ? 1 : 0) - sSpeed) * Math.min(1, dt * 10);
     if (mv > .05) { let nx = smith.position.x + vx * sp * dt, nz = smith.position.z + vz * sp * dt;
       for (const o of solids) { const dx = nx - o.x, dz = nz - o.z, d = Math.hypot(dx, dz), m = o.r + .45; if (d < m && d > 1e-4) { nx = o.x + dx / d * m; nz = o.z + dz / d * m; } }
+      // the fence between yard and Homestead: only the gate lets you through
+      const fz = B.fenceZ, oz = smith.position.z; if (Math.abs(nx) > B.gate - .1 && ((oz <= fz - .4 && nz > fz - .4) || (oz >= fz + .4 && nz < fz + .4))) nz = oz;
+      for (const b of boxes) { if (nx > b.x0 - .45 && nx < b.x1 + .45 && nz > b.z0 - .45 && nz < b.z1 + .45) { const ox = smith.position.x, oz2 = smith.position.z; if (!(ox > b.x0 - .45 && ox < b.x1 + .45)) nx = ox; else nz = oz2; } }
       smith.position.x = Math.max(B.x0, Math.min(B.x1, nx)); smith.position.z = Math.max(B.z0, Math.min(B.z1, nz));
       const want = Math.atan2(vx, vz); let d = want - sYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sYaw += d * Math.min(1, dt * 14); }
     smith.rotation.y = sYaw; sRun.setEffectiveWeight(sSpeed); sIdle.setEffectiveWeight(1 - sSpeed); sMx.update(dt * (.6 + sSpeed * .7));
@@ -385,8 +392,91 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     // buildings between the camera and the smith fade out
     for (const [id, g] of Object.entries(station)) { const want = YARD[id].at[1] - smith.position.z > 6.5 ? .28 : 1; g.traverse(m => { if (m.isMesh && Math.abs(m.material.opacity - want) > .01) { m.material.opacity += (want - m.material.opacity) * Math.min(1, dt * 6); m.material.depthWrite = m.material.opacity > .9; } }); }
   }
-  function showYard(on) { yardG.visible = true; for (const P of Object.values(pads)) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
+
+  /* ================= the Homestead (models arrive later, from assets/home.js) ================= */
+  const homeG = new THREE.Group(); yardG.add(homeG); let HG = null; const hp = HOME_POS;
+  const soilT = canvasTex(128, 128, (x, w, h) => { x.fillStyle = '#5a3f26'; x.fillRect(0, 0, w, h); const r = srand(21); for (let i = 0; i < 16; i++) { x.fillStyle = 'rgba(40,26,14,.5)'; x.fillRect(0, i * 8 + 3, w, 3); } for (let i = 0; i < 400; i++) { x.fillStyle = r() < .5 ? 'rgba(110,80,50,.6)' : 'rgba(30,20,10,.5)'; x.fillRect(r() * w, r() * h, 2, 2); } });
+  const plotM = new THREE.MeshStandardMaterial({ map: soilT, roughness: 1 }), plotLock = new THREE.MeshStandardMaterial({ color: 0x4a5a32, roughness: 1 });
+  const plots = hp.plots.map(([x, z]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(1.75, .14, 1.75), plotM); m.position.set(x, .07, z); m.receiveShadow = true; homeG.add(m); const g = new THREE.Group(); g.position.set(x, .14, z); homeG.add(g); return { m, g, key: '' }; });
+  // the pond
+  const waterM = new THREE.MeshStandardMaterial({ color: 0x3f7fa8, roughness: .12, metalness: .1, transparent: true, opacity: .88 });
+  const pond = new THREE.Mesh(new THREE.CircleGeometry(hp.pond.r, 40), waterM); pond.rotation.x = -Math.PI / 2; pond.position.set(hp.pond.x, .05, hp.pond.z); homeG.add(pond);
+  const bank = new THREE.Mesh(new THREE.RingGeometry(hp.pond.r, hp.pond.r + .5, 40), new THREE.MeshStandardMaterial({ color: 0x7d6a4a, roughness: 1 })); bank.rotation.x = -Math.PI / 2; bank.position.set(hp.pond.x, .04, hp.pond.z); homeG.add(bank);
+  solids.push({ x: hp.pond.x, z: hp.pond.z, r: hp.pond.r - .2, id: 'pond' });
+  // the pen
+  const P = hp.pen; boxes.push({ x0: P.x0, x1: P.x1, z0: P.z0, z1: P.z1 });
+  for (let x = P.x0 + fLen / 2; x < P.x1; x += fLen) { fence(x, P.z0, 0); fence(x, P.z1, 0); } for (let z = P.z0 + fLen / 2; z < P.z1; z += fLen) { fence(P.x0, z, Math.PI / 2); fence(P.x1, z, Math.PI / 2); }
+  const penGrass = new THREE.Mesh(new THREE.PlaneGeometry(P.x1 - P.x0, P.z1 - P.z0), new THREE.MeshStandardMaterial({ color: 0x6f9a3c, roughness: 1 })); penGrass.rotation.x = -Math.PI / 2; penGrass.position.set((P.x0 + P.x1) / 2, .03, (P.z0 + P.z1) / 2); homeG.add(penGrass);
+  const homePads = {}; const hPad = (id, x, z, n) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: padT, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(x, .045, z); homeG.add(m); const lb = document.createElement('div'); lb.className = 'pl'; fxEl.appendChild(lb); homePads[id] = { x, z, m, lb, txt: '', n }; };
+  hPad('seeds', ...hp.seeds, 'Seeds'); hPad('carpenter', ...hp.carpenter, 'Carpenter'); hPad('pen', ...hp.pen.pad, 'Animals'); hPad('pond', ...hp.pond.pad, 'Fishing'); hPad('inn', ...hp.inn.pad, 'Inn');
+  hp.visitors.forEach(([x, z], i) => hPad('v' + i, x, z - 1.1, 'Visitor'));
+  hp.plots.forEach(([x, z], i) => { homePads['p' + i] = { x, z, m: plots[i].m, lb: Object.assign(document.createElement('div'), { className: 'pl' }), txt: '', n: 'Plot' }; fxEl.appendChild(homePads['p' + i].lb); });
+  const animals = {}, visitorsM = {}, decorM = {}; let rodM = null, fishShow = null;
+  function addHome(H) {
+    HG = H; const fitH = (k, h) => shadows(fit(SU.clone(H[k].scene), h));
+    // seeds stall and carpenter stack
+    const b1 = fitH('bucket_water', .6); b1.position.set(hp.seeds[0] - .9, 0, hp.seeds[1] + .9); homeG.add(b1);
+    for (const [k, h, x, z] of [['Sack', .7, -1.4, 23.2], ['Barrel', .9, -3, 23.3]]) yprop(k, h, x, z);
+    for (const [k, h, x, z, r] of [['Crate', .8, 2.8, 23.3, .2], ['Crate', .6, 2.9, 23.9, 1], ['Barrow', .8, 0.9, 23.2, 1.6]]) yprop(k, h, x, z, r);
+    const dock = fitH('Dock_Long', .7); const ds = new THREE.Box3().setFromObject(dock).getSize(new THREE.Vector3()); dock.rotation.y = ds.z > ds.x ? Math.PI / 2 : 0; dock.position.set(hp.pond.x + hp.pond.r - 1, 0, hp.pond.z); homeG.add(dock);
+    const inn = fitH('home_A', 4); inn.position.set(...[hp.inn.at[0], 0, hp.inn.at[1]]); inn.rotation.y = Math.atan2(hp.inn.pad[0] - hp.inn.at[0], hp.inn.pad[1] - hp.inn.at[1]); homeG.add(inn); solids.push({ x: hp.inn.at[0], z: hp.inn.at[1], r: 1.6, id: 'inn' });
+    const big = { gazebo: ['Gazebo', 3.6, 1.8], watermill: ['watermill', 3.6, 1.7], windmill: ['windmill', 5.2, 1.6], bell: ['Bell_Tower', 6, 1.4], stand: ['MarketStand_1', 2.2, .9], cart: ['Cart', 1.4, .9], cauldron: ['Cauldron', .9, .5], bonfire: ['Bonfire_Lit', 1, .5], bench: ['Bench_1', .8, .6], hay: ['Hay', 1, .7], flowers: ['Flowers', .7, 0], lilies: ['Lilypad', .25, 0] };
+    for (const d of DECOR) { const [k, h, r] = big[d.id]; const [x, z] = hp.decor[d.id]; const g = new THREE.Group(); g.position.set(x, 0, z);
+      if (d.id === 'flowers') { for (let i = 0; i < 6; i++) { const f = fitH(k, h); f.position.set((i % 3 - 1) * .7, 0, Math.floor(i / 3) * .7 - .35); g.add(f); } }
+      else if (d.id === 'lilies') { for (let i = 0; i < 7; i++) { const f = fitH(k, h); const a = i * 0.9, rr = 1 + (i % 3) * .7; f.position.set(Math.cos(a) * rr, .02, Math.sin(a) * rr); f.rotation.y = a; f.scale.multiplyScalar(2.2); g.add(f); } g.position.y = .03; }
+      else { const f = fitH(k, h); g.add(f); g.rotation.y = d.id === 'bench' ? Math.PI / 2 : d.id === 'stand' ? Math.PI / 2 : 0; }
+      g.visible = false; homeG.add(g); decorM[d.id] = { g, r, x, z, on: false }; }
+    for (const [a, A] of Object.entries(ANIMALS)) { const o = SU.clone(H[A.model].scene); const g = shadows(fit(o, a === 'cow' ? 1.6 : 1.7, true), true, false); const mx = new THREE.AnimationMixer(o); const cl = (n) => H[A.model].animations.find(c => c.name.endsWith('|' + n));
+      const idle = mx.clipAction(cl('Idle')), walk = mx.clipAction(cl('Walk')), eat = mx.clipAction(cl('Eating')); idle.play(); g.visible = false; homeG.add(g);
+      animals[a] = { g, mx, idle, walk, eat, x: (P.x0 + P.x1) / 2 + (a === 'cow' ? 1.2 : -1.2), z: (P.z0 + P.z1) / 2, tx: 0, tz: 0, t: 0, st: 'idle' }; }
+    rodM = fitH('FishingRod_Lvl1', 1.4); rodM.visible = false; homeG.add(rodM);
+  }
+  function setCrop(i, plot) {
+    const P0 = plots[i]; let key = !plot.open ? 'lock' : !plot.c ? 'empty' : plot.c + Math.min(4, ripe(plot) ? 4 : 1 + Math.floor(plot.age / CROPS[plot.c].days * 3));
+    if (key === P0.key) return; P0.key = key; P0.g.clear(); P0.m.material = plot.open ? plotM : plotLock; if (!HG || !plot.c) return;
+    const st = key.slice(-1), k = CROPS[plot.c].model + '_' + st; for (let j = 0; j < 4; j++) { const c = shadows(fit(SU.clone(HG[k].scene), st === '4' ? .8 : .35 + st * .12)); c.position.set((j % 2 - .5) * .75, 0, (Math.floor(j / 2) - .5) * .75); c.rotation.y = j; P0.g.add(c); }
+  }
+  function visitorM(v, i) {
+    let m = visitorsM[v.id]; if (m) return m; const V0 = VISITORS.find(q => q.id === v.who); if (!HG || !V0) return null;
+    const o = SU.clone(HG[V0.model].scene); const g = shadows(fit(o, 1.8), true, false); const mx = new THREE.AnimationMixer(o); const idle = mx.clipAction(clip('M', 'Idle_A')), run = mx.clipAction(clip('M', 'Walking_A')); idle.play(); run.play(); run.setEffectiveWeight(1); idle.setEffectiveWeight(0);
+    g.position.set(hp.gate[0], 0, hp.gate[1] + 1); homeG.add(g); const lb = document.createElement('div'); lb.className = 'vb'; fxEl.appendChild(lb);
+    m = visitorsM[v.id] = { g, mx, idle, run, lb, slot: i, leaving: false, key: '' }; return m;
+  }
+  const icon = (k) => `<i class="ii ii-${k}"></i>`;
+  function syncHome(h, r, dt, inHome) {
+    if (!h) return;
+    h.plots.forEach((p, i) => setCrop(i, p));
+    const showLb = (P, txt, on) => { if (txt !== P.txt) { P.txt = txt; P.lb.innerHTML = txt; } const near = Math.hypot(smith.position.x - P.x, smith.position.z - P.z) < 4.5; const [sx, sy, sz] = screen(V(P.x, 0, P.z + .8)); P.lb.style.display = inHome && near && txt && sz < 1 ? '' : 'none'; P.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,0)`; P.lb.classList.toggle('on', on); };
+    const here = homeAt();
+    h.plots.forEach((p, i) => showLb(homePads['p' + i], !p.open ? '<b>Plot</b><span class="c">' + [0, 0, 12, 16, 20, 26][i] + '</span>' : !p.c ? '<b>Empty plot</b><span>Plant here</span>' : ripe(p) ? `<b>${CROPS[p.c].n}</b><span>Ready</span>` : `<b>${CROPS[p.c].n}</b><span>${CROPS[p.c].days - p.age} more wave${CROPS[p.c].days - p.age > 1 ? 's' : ''}</span>`, here === 'p' + i));
+    showLb(homePads.seeds, `<b>Seeds</b><span>${icon('carrot')}${h.seeds.carrot} ${icon('corn')}${h.seeds.corn} ${icon('pumpkin')}${h.seeds.pumpkin}</span>`, here === 'seeds');
+    showLb(homePads.carpenter, '<b>Carpenter</b><span>Decorations</span>', here === 'carpenter');
+    const pr = h.pen.wool + h.pen.milk; showLb(homePads.pen, `<b>Animals</b><span>${pr ? pr + ' ready' : Object.keys(h.animals).length ? 'Feed them corn' : 'Buy an animal'}</span>`, here === 'pen');
+    showLb(homePads.pond, `<b>Fishing</b><span>${h.casts ? h.casts + ' cast' + (h.casts > 1 ? 's' : '') + ' left' : 'Fish are shy'}</span>`, here === 'pond');
+    showLb(homePads.inn, `<b>Inn</b><span>${h.dice ? 'Dice: ' + h.dice + ' games' : 'Closed till next wave'}</span>`, here === 'inn');
+    // decorations
+    for (const [id, d] of Object.entries(decorM)) { const on = !!h.decor[id]; if (on !== d.on) { d.on = on; d.g.visible = on; const si = solids.findIndex(s0 => s0.id === 'd_' + id); if (on && d.r) { if (si < 0) solids.push({ x: d.x, z: d.z, r: d.r, id: 'd_' + id }); d.g.userData.pop = 0; } } if (d.g.userData.pop !== undefined) { d.g.userData.pop += dt; const k = Math.min(1, d.g.userData.pop / .5); d.g.scale.setScalar(.3 + .7 * k + Math.sin(k * Math.PI) * .15); if (k >= 1) delete d.g.userData.pop; } }
+    // animals wander in the pen
+    for (const [a, A] of Object.entries(animals)) { const own = !!h.animals[a]; A.g.visible = own; if (!own) continue; A.t -= dt;
+      if (A.t <= 0) { if (A.st === 'walk' || Math.random() < .5) { A.st = Math.random() < .5 ? 'idle' : 'eat'; A.t = 2 + Math.random() * 3; } else { A.st = 'walk'; A.tx = P.x0 + .9 + Math.random() * (P.x1 - P.x0 - 1.8); A.tz = P.z0 + .9 + Math.random() * (P.z1 - P.z0 - 1.8); A.t = 6; } A.idle.setEffectiveWeight(A.st === 'idle' ? 1 : 0); A.walk.setEffectiveWeight(A.st === 'walk' ? 1 : 0); A.eat.setEffectiveWeight(A.st === 'eat' ? 1 : 0); A.walk.play(); A.eat.play(); }
+      if (A.st === 'walk') { const dx = A.tx - A.x, dz = A.tz - A.z, d = Math.hypot(dx, dz); if (d < .1) A.t = 0; else { A.x += dx / d * dt * 1.1; A.z += dz / d * dt * 1.1; A.g.rotation.y = Math.atan2(dx, dz); } }
+      A.g.position.set(A.x, 0, A.z); A.mx.update(dt); }
+    // visitors walk in, wait with their request, walk out
+    const live = new Set();
+    h.visitors.forEach((v, i) => { live.add(v.id); const m = visitorM(v, i); if (!m) return; const [tx, tz] = hp.visitors[i % hp.visitors.length]; moveTo(m, tx, tz, dt);
+      const req = Object.entries(v.req).map(([k, n]) => `<span class="${h.inv[k] >= n ? 'have' : ''}">${icon(k)}${h.inv[k] >= n ? n : Math.min(h.inv[k], n) + '/' + n}</span>`).join(''); const key = req + v.gold + canGive(h, v);
+      if (key !== m.key) { m.key = key; m.lb.innerHTML = `<b>${VISITORS.find(q => q.id === v.who).n}</b><div class="rq">${req}</div><small>Pays <em class="c">${v.gold}</em> + ${v.shards} shard${v.shards > 1 ? 's' : ''}${v.seed ? ' + a seed' : ''}</small>`; }
+      m.lb.classList.toggle('ok', canGive(h, v)); const [sx, sy, sz] = screen(m.g.position.clone().setY(2.1)); m.lb.style.display = inHome && sz < 1 && Math.hypot(smith.position.x - tx, smith.position.z - tz) < 9 ? '' : 'none'; m.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,-100%)`; });
+    for (const [id, m] of Object.entries(visitorsM)) if (!live.has(+id)) { m.lb.remove(); if (!m.leaving) { m.leaving = true; } if (moveTo(m, hp.gate[0], hp.gate[1] + 2, dt)) { homeG.remove(m.g); delete visitorsM[id]; } }
+    for (const id of Object.keys(homePads)) if (id[0] === 'v') { const i = +id.slice(1), v = h.visitors[i]; homePads[id].m.visible = !!v; }
+    if (fishShow) { fishShow.t += dt; const k = fishShow.t; fishShow.g.position.set(smith.position.x, 2.6 + Math.min(1, k * 3) * .6, smith.position.z); fishShow.g.rotation.y += dt * 3; fishShow.mx && fishShow.mx.update(dt); if (k > 2.4) { homeG.remove(fishShow.g); fishShow = null; } }
+  }
+  function moveTo(m, x, z, dt) { const dx = x - m.g.position.x, dz = z - m.g.position.z, d = Math.hypot(dx, dz); const walking = d > .15; if (walking) { m.g.position.x += dx / d * Math.min(d, dt * 2.6); m.g.position.z += dz / d * Math.min(d, dt * 2.6); m.g.rotation.y = Math.atan2(dx, dz); } else m.g.rotation.y += (Math.atan2(smith.position.x - x, smith.position.z - z) - m.g.rotation.y) * Math.min(1, dt * 3); m.run.setEffectiveWeight(walking ? 1 : 0); m.idle.setEffectiveWeight(walking ? 0 : 1); m.mx.update(dt); return !walking; }
+  function homeAt() { for (const [id, P0] of Object.entries(homePads)) { if (id[0] === 'v' && !P0.m.visible) continue; if (Math.hypot(smith.position.x - P0.x, smith.position.z - P0.z) < .9) return id; } return null; }
+  function showFish(id) { if (!HG) return; const F = FISH.find(f => f.id === id); const o = SU.clone(HG[F.model].scene); const g = fit(o, .55, true); const mx = new THREE.AnimationMixer(o); const c = HG[F.model].animations.find(a => a.name.endsWith('Out_Of_Water')); if (c) mx.clipAction(c).play(); homeG.add(g); if (fishShow) homeG.remove(fishShow.g); fishShow = { g, mx, t: 0 }; for (let q = 0; q < 12; q++) puff(V(hp.pond.x + 2, .2, hp.pond.z), V(rnd(2), 2 + Math.random() * 2, rnd(2)), .6, .3, .1, 0xcfe8ff, 0x7ab0e0); }
+  function setRod(on) { if (!rodM) return; rodM.visible = on; if (on) { rodM.position.set(smith.position.x - .6, .9, smith.position.z); rodM.rotation.set(0, 0, .9); } }
+  function showYard(on) { yardG.visible = true; for (const P of [...Object.values(pads), ...Object.values(homePads)]) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(visitorsM).forEach(m => m.lb.style.display = 'none'); if (!on) Object.values(homePads).forEach(P => { P.txt = '\u0000'; }); if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
   return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { if (v !== view) { view = v; if (v !== 'yard') showYard(false); } }, render: () => R.render(S, cam), R,
-    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId,
-    reach(id, from) { if (from) smith.position.set(from[0], 0, from[1]); const gp = YARD[id].pad; for (let i = 0; i < 400; i++) { if (atPad() === id) return true; const dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz) || 1; moveSmith(dx / d, dz / d, 1 / 30); } return atPad() === id; }, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
+    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId, addHome, homeAt, showFish, setRod, homeReady: () => !!HG,
+    reach(id, from) { if (from) smith.position.set(from[0], 0, from[1]); const hpd = homePads[id], gp = hpd ? [hpd.x, hpd.z] : YARD[id].pad, at = () => hpd ? homeAt() : atPad(); for (let i = 0; i < 400; i++) { if (at() === id) return true; const dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz) || 1; moveSmith(dx / d, dz / d, 1 / 30); } return at() === id; }, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
 }

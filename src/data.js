@@ -1,5 +1,5 @@
 // Runeforge: every number the game uses lives here.
-export const VERSION = '0.3.1';
+export const VERSION = '0.4.0';
 export const COLS = 6, ROWS = 4, BENCH = 5, WAVES = 10, MAXL = 5;
 export const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
 // level multipliers for a part's effect
@@ -109,7 +109,7 @@ export const WIN_SHARDS = { easy: 5, normal: 10, hard: 15 };
 // The castle yard behind the wall (x across, z away from the wall). Played between waves; no timers.
 // pad: where you stand. cost: gold to build (0 = there from the start). needs: built first.
 export const YARD = {
-  bounds: { x0: -10, x1: 10, z0: 4.2, z1: 21 },
+  bounds: { x0: -10, x1: 10, z0: 4.2, z1: 40, fenceZ: 22.4, gate: 2.2 },
   chest:   { n: 'Loot Chest',  pad: [-2.6, 5.2],  model: 'Chest',     at: [-2.6, 4.2],  cost: 0 },
   ladder:  { n: 'Ballista',    pad: [2.8, 7.1],   model: null,        at: [2.8, 3.4],   cost: 0, txt: 'Bring forged parts here' },
   market:  { n: 'Merchant',    pad: [-6.2, 9],    model: 'Market',    at: [-8.2, 9],    cost: 0, txt: 'The shop' },
@@ -119,7 +119,7 @@ export const YARD = {
   mason:   { n: 'Mason',       pad: [5.4, 13.6],  model: 'Mason',     at: [8, 14],      cost: 10, txt: '1 ore repairs 3 wall' },
   fletch:  { n: 'Fletcher',    pad: [-5.2, 18.4], model: 'Archery',   at: [-7.8, 19],   cost: 16, txt: '+10% damage' },
   altar:   { n: 'Rune Altar',  pad: [5.2, 18.4],  model: 'Church',    at: [7.8, 19],    cost: 20, txt: 'Runeshot charges 30% faster' },
-  helper:  { n: 'Apprentice',  pad: [0, 18.6],    model: 'Tavern',    at: [0, 20.6],    cost: 25, txt: 'Brings in loot and feeds the forge' },
+  helper:  { n: 'Apprentice',  pad: [2.6, 18.9],  model: 'Tavern',    at: [3.8, 21],    cost: 25, txt: 'Brings in loot and feeds the forge' },
   mine2:   { n: 'Deeper Mine', pad: [8.4, 11.6],  model: null,        cost: 14, needs: 'mine', txt: '+3 ore every wave' },
   forge2:  { n: 'Master Smith', pad: [-3.4, 15.2], model: null,       cost: 22, needs: 'forge', txt: 'Forged parts can be level II' },
   fletch2: { n: 'Steel Fletching', pad: [-3.2, 19.8], model: null,    cost: 30, needs: 'fletch', txt: '+10% more damage' },
