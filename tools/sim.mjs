@@ -1,20 +1,22 @@
-// Balance sim: a bot plays full runs on each difficulty. RUNS=n SKILL=0..1 UP=1 (all Workshop upgrades) node tools/sim.mjs
+// Balance sim: a bot plays full runs. RUNS=n SKILL=0..1 UP=1 (all Workshop) REGION=id|all FRAME=id LEGEND=1..5 node tools/sim.mjs
 import { newRun, step } from '../src/game.js';
-import { forgeTurn, fightTurn, arrange } from '../src/bot.js';
-import { DIFFS, WAVES, COMBOS } from '../src/data.js';
-const RUNS = +(process.env.RUNS || 60), SKILL = +(process.env.SKILL ?? 1), DT = 1 / 30;
+import { forgeTurn, fightTurn } from '../src/bot.js';
+import { DIFFS, WAVES, REGIONS } from '../src/data.js';
+const RUNS = +(process.env.RUNS || 40), SKILL = +(process.env.SKILL ?? 1), DT = 1 / 30, FRAME = process.env.FRAME || 'classic';
 const UP = process.env.UP ? { chest: 3, stone: 3, bench: 2, haggle: 1, runeS: 1, wide: 1, tall: 1 } : {};
-for (const d of Object.keys(DIFFS)) {
-  let wins = 0, waves = 0, wallLeft = 0, time = 0, gold = 0, tot = 0; const lostAt = {}, combos = {};
-  for (let i = 0; i < RUNS; i++) {
-    const r = newRun(d, 1000 + i * 77, UP); let guard = 0, g0 = r.gold, earned = 0;
-    while (r.phase !== 'won' && r.phase !== 'lost' && guard++ < 400000) {
-      if (r.phase === 'forge') { forgeTurn(r, SKILL); g0 = r.gold + r.yard.loot; continue; }
-      fightTurn(r, SKILL); step(r, DT); r.ev.length = 0; time += DT; const gg = r.gold + r.yard.loot; if (gg > g0) { earned += gg - g0; } g0 = gg;
+const regions = !process.env.REGION || process.env.REGION === 'all' ? REGIONS.map(r => r.id) : process.env.REGION.split(',');
+const diffs = process.env.LEGEND ? ['legend'] : ['easy', 'normal', 'hard'];
+console.log(`frame ${FRAME}, skill ${SKILL}${process.env.UP ? ', all Workshop upgrades' : ''}${process.env.LEGEND ? ', Legend ' + process.env.LEGEND : ''}`);
+for (const reg of regions) {
+  const row = [];
+  for (const d of diffs) {
+    let wins = 0, waves = 0, stars = 0;
+    for (let i = 0; i < RUNS; i++) {
+      const r = newRun(d, 1000 + i * 77, UP, { region: reg, frame: FRAME, legend: +process.env.LEGEND || 1 }); let guard = 0;
+      while (r.phase !== 'won' && r.phase !== 'lost' && guard++ < 400000) { if (r.phase === 'forge') { forgeTurn(r, SKILL); continue; } fightTurn(r, SKILL); step(r, DT); r.ev.length = 0; }
+      if (r.phase === 'won') { wins++; const k = r.wall / r.wallMax; stars += 1 + (k >= .5) + (k >= .9); } waves += r.phase === 'won' ? WAVES : r.wave - 1;
     }
-    for (const c of r.combos) combos[c] = (combos[c] || 0) + 1; gold += r.gold; tot += earned;
-    if (r.phase === 'won') { wins++; wallLeft += r.wall / r.wallMax; } else lostAt[r.wave] = (lostAt[r.wave] || 0) + 1;
-    waves += r.phase === 'won' ? WAVES : r.wave - 1;
+    row.push(`${DIFFS[d].n} ${(wins / RUNS * 100).toFixed(0).padStart(3)}% (${(waves / RUNS).toFixed(1)} waves, ${wins ? (stars / wins).toFixed(1) : '-'} stars)`);
   }
-  console.log(`${DIFFS[d].n.padEnd(7)} win ${(wins / RUNS * 100).toFixed(0).padStart(3)}%  waves ${(waves / RUNS).toFixed(1)}  wall left on wins ${wins ? (wallLeft / wins * 100).toFixed(0) : '-'}%  run ${(time / RUNS / 60).toFixed(1)} min  gold earned ${(tot / RUNS).toFixed(0)} left ${(gold / RUNS).toFixed(0)}  lost at ${JSON.stringify(lostAt)}  combos at end ${JSON.stringify(combos)}`);
+  console.log(reg.padEnd(10), row.join('   '));
 }

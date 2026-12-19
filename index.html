@@ -160,7 +160,8 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
 .li button:disabled{background:#3a3d45;color:#8a857a}
 .li.un{opacity:.5}
 .lst h4{margin:6px 0 0;font:900 13px Cinzel,serif;color:var(--gold)}
-#homeRow{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+#homeRow{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}#homeRow>*{grid-column:span 2}#homeRow>*:nth-child(n+4){grid-column:span 3}
+#troS.on{color:#ffe08a}
 #endS{color:#9cc3f0!important}
 @media (max-width:440px){#waveC .lb{font-size:11px;color:var(--dim)}#waveC,.chip{padding:0 9px}#wallC span{min-width:24px}}
 #go{display:none!important}.run.yardv #go{display:flex!important;left:auto;right:calc(var(--sr) + 12px + var(--pr,0px));bottom:calc(12px + var(--pb,0px));transform:none;height:48px;padding:0 18px;font-size:16px}.run.yardv #go:active{transform:translateY(3px)}.run.yardv.shopon #go,.run.yardv.hson #go{display:none!important}
@@ -215,6 +216,25 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
 .bar{height:7px;border-radius:4px;background:#111;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--gold)}
 #dTurn{font-size:14px;color:#ffe08a;min-height:20px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.box.realm{width:min(100%,460px);max-height:calc(100vh - 24px);overflow-y:auto;touch-action:pan-y;padding:14px}
+#map svg{width:100%;height:auto;display:block}
+#map .nd{cursor:pointer}#map text{font:900 11px Cinzel,serif;fill:#f3ead6;text-anchor:middle}#map .st{font:900 12px Nunito;fill:#ffd25a}#map .lk{fill:#8a857a}
+#rgn{text-align:left;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.06)}#rgn b{font:900 18px Cinzel,serif;color:#fff}#rgn p{margin:3px 0 0;text-align:left;font-size:13px}#rgn .str{color:#ffd25a;font-size:16px;letter-spacing:2px}#rgn small{display:block;color:var(--dim);margin-top:3px}
+.seg{grid-template-columns:repeat(4,1fr)!important}
+.lg{display:none;gap:4px;justify-content:center}.lg.on{display:flex}.lg button{width:44px;height:40px;border-radius:10px;background:rgba(255,255,255,.08);font:900 15px Nunito;color:var(--dim)}.lg button.on{background:linear-gradient(180deg,#f2d38b,#b98a3c);color:#2a1d0a}.lg button:disabled{opacity:.35}
+.fh{margin:2px 0 -2px;font:900 13px Cinzel,serif;color:var(--gold);text-align:left}
+#frames{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.fr{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:7px 9px;border-radius:12px;background:linear-gradient(180deg,#2d3340,#1b1f27);border:1.5px solid rgba(232,194,113,.25);text-align:left}
+.fr b{font:900 12.5px Cinzel,serif;color:#fff}.fr small{font-size:11px;color:#d9cfb8;line-height:1.2}.fr.on{border-color:var(--gold);box-shadow:0 0 0 2px rgba(232,194,113,.35)}.fr.lock{opacity:.5}
+.fr .gm{display:grid;gap:1.5px;margin-top:3px}.fr .gm i{width:7px;height:7px;border-radius:1.5px;background:#e8c271}.fr .gm i.x{background:transparent}
+.seg button:disabled{opacity:.35}
+.tr{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.06)}
+.tr .tx{flex:1}.tr .tx b{display:block;font:900 13px Cinzel,serif;color:#fff}.tr .tx small{color:#d9cfb8;font-size:12px}
+.tr .bar{height:6px;margin-top:4px}.tr button{flex:none;min-width:76px;height:40px;border-radius:10px;background:linear-gradient(180deg,#f2d38b,#b98a3c);color:#2a1d0a;font:900 12.5px Nunito}.tr button:disabled{background:#3a3d45;color:#8a857a}.tr.got{opacity:.55}
+#visitTop{position:absolute;z-index:4;left:calc(var(--sl) + 10px);top:calc(var(--st) + 8px);display:none}.visit #visitTop{display:block}
+.visit #inv.on{display:flex}.visit #inv{top:calc(var(--st) + 64px)}
+#inv .cn::before{content:'';display:inline-block;width:13px;height:13px;margin-right:3px;border-radius:50%;background:#e8b83a;border:1.5px solid #7a5a12;vertical-align:-2px}
+.dn.heal{font-size:14px;color:#eaffea}
 /* overlays */
 .ov{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(8,10,14,.6)}
 .ov.on{display:flex}
@@ -258,16 +278,16 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
   <div id="joy"><i></i></div>
   <button class="hud" id="partsB" aria-label="Ballista parts"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="6" height="6" rx="1.5" fill="#e8c271"/><rect x="9" y="4" width="6" height="6" rx="1.5" fill="#e8c271" opacity=".6"/><rect x="16" y="4" width="6" height="6" rx="1.5" fill="#e8c271"/><rect x="2" y="11" width="6" height="6" rx="1.5" fill="#e8c271" opacity=".6"/><rect x="9" y="11" width="13" height="6" rx="1.5" fill="#e8c271"/></svg>Parts<em id="partsN"></em></button>
   <div id="inv"></div>
+  <div id="visitTop"><button class="big2 sm" id="visitX">Back</button></div>
   <div id="hs"><h3 id="hsH"></h3><p id="hsP"></p><div id="hsL"></div><button class="big2 sm" id="hsX">Close</button></div>
   <div id="offer"><h3>Forge shop</h3><div id="cards"></div><div class="full" id="full"></div><div class="row"><button id="closeS" class="big2 sm">Close</button><button id="rerollB" class="big2 sm">Reroll</button><button id="goB" class="big sm">Start wave 1</button></div></div>
   <div id="toast"></div><div id="banner"><b></b><small></small></div>
   <div id="home">
    <div id="logo"><h1>Runeforge</h1><p>Hold the wall at Greenvale</p></div>
    <div id="menu">
-    <div class="seg" id="diff"></div>
-    <button class="big" id="newB">New run</button>
+    <button class="big" id="playB">Play</button>
     <button class="big2" id="contB">Continue<small id="contS"></small></button>
-    <div id="homeRow"><button class="big2" id="wsB">Workshop<small id="wsS"></small></button><button class="big2" id="bookB">Book<small id="bookS"></small></button><button class="big2" id="setB">Settings</button></div>
+    <div id="homeRow"><button class="big2" id="wsB">Workshop<small id="wsS"></small></button><button class="big2" id="visitB">Homestead<small id="visitS"></small></button><button class="big2" id="troB">Trophies<small id="troS"></small></button><button class="big2" id="bookB">Book<small id="bookS"></small></button><button class="big2" id="setB">Settings</button></div>
     <div id="ver"></div>
    </div>
   </div>
@@ -286,6 +306,8 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;paddin
 <div class="ov" id="setO"><div class="box"><h2>Settings</h2><button class="tg" id="sndT2">Sound <b>On</b></button><button class="tg" id="qT2">Graphics <b>High</b></button><p id="qNote"></p><button class="big" id="setX">Done</button></div></div>
 <div class="ov" id="endO"><div class="box"><h2 id="endH">Victory</h2><p id="endP"></p><div class="ends"><div><b id="endW">10</b><small>Waves held</small></div><div><b id="endK">0</b><small>Skeletons defeated</small></div></div><p id="endS"></p><button class="big" id="endlessB">Keep going: endless</button><button class="big" id="againB">Play again</button><button class="big2" id="homeB">Home</button></div></div>
 <div class="ov" id="wsO"><div class="box wide"><h2>Workshop</h2><p>Rune shards: <b id="shN">0</b>. Earn them for every wave you hold, more on harder difficulties.</p><div id="wsL" class="lst"></div><button class="big" id="wsX">Done</button></div></div>
+<div class="ov" id="realmO"><div class="box realm"><h2>The Realm</h2><div id="map"></div><div id="rgn"></div><div class="seg" id="diff"></div><div id="lgSel" class="lg"></div><h4 class="fh">Ballista</h4><div id="frames"></div><button class="big" id="marchB">March</button><button class="big2" id="realmX">Back</button></div></div>
+<div class="ov" id="troO"><div class="box wide"><h2>Trophies</h2><div id="troL" class="lst"></div><button class="big" id="troX">Done</button></div></div>
 <div class="ov" id="bookO"><div class="box wide"><h2>Book</h2><div id="bookL" class="lst"></div><button class="big" id="bookX">Done</button></div></div>
 <div class="mg" id="fishO"><div class="box"><h2>Fishing</h2><div id="water"><div id="bob"><i></i></div><div id="bang">!</div></div><p id="fishMsg">Tap Cast, then wait for a bite.</p><button class="big" id="reel">Cast</button><button class="big2" id="fishX">Done</button></div></div>
 <div class="mg" id="diceO"><div class="box"><h2>Bones</h2><p id="dRule">Roll as long as you dare. A 1 loses everything from this turn. First to 20 wins.</p><div class="sc"><div id="dMe"><small>You</small><b>0</b><div class="bar"><i></i></div></div><div id="dAi"><small>Innkeeper</small><b>0</b><div class="bar"><i></i></div></div></div><div class="dice"><div id="die"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><p id="dTurn"></p><div id="dBet" class="row3"></div><div id="dPlay" class="row2"><button class="big" id="dRoll">Roll</button><button class="big2" id="dHold">Hold</button></div><button class="big2" id="diceX">Leave</button></div></div>

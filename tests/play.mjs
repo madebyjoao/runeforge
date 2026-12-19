@@ -6,7 +6,7 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceSc
 p.on('pageerror', e => errs.push(e.message));
 await p.goto(`http://localhost:${PORT}/index.html#test`); await p.waitForFunction(() => window.__rf, null, { timeout: 120000 });
 const ok = (c, m) => console.log((c ? 'ok  ' : 'FAIL') + ' ' + m);
-await p.click('#newB'); await p.waitForTimeout(200);
+await p.click('#playB'); await p.waitForTimeout(200); await p.click('#marchB'); await p.waitForTimeout(200);
 ok(await p.evaluate(() => !document.body.classList.contains('panelon')), 'the parts panel starts hidden');
 await p.click('#partsB'); await p.waitForTimeout(300); ok(await p.isVisible('#grid'), 'the Parts button opens the grid');
 await p.click('#panelX'); await p.waitForTimeout(300); ok(!(await p.isVisible('#grid')), 'the close button hides it');
@@ -59,7 +59,7 @@ ok(await p.evaluate(g => __rf.run.wave === 2 && JSON.stringify(__rf.run.grid) ==
 await p.evaluate(() => { __rf.run.wave = 10; __rf.run.phase = 'won'; __rf.run.ev.push({ e: 'won' }); __rf.tick(.05); }); await p.waitForTimeout(1500);
 ok(await p.isVisible('#endlessB'), 'victory offers endless'); await p.click('#endlessB'); await p.waitForTimeout(200);
 ok(await p.evaluate(() => __rf.run.endless && __rf.run.wave === 11 && __rf.run.phase === 'forge'), 'endless continues on wave 11');
-await p.evaluate(() => { __rf.meta.shards = 20; __rf.home(); }); await p.click('#wsB'); await p.click('#wsL button[data-u="chest"]');
+await p.click('#homeB').catch(() => {}); await p.evaluate(() => { document.querySelectorAll('.ov').forEach(o => o.classList.remove('on')); __rf.meta.shards = 20; __rf.home(); }); await p.click('#wsB'); await p.click('#wsL button[data-u="chest"]');
 ok(await p.evaluate(() => __rf.meta.up.chest === 1 && __rf.meta.shards === 12), 'Workshop upgrade bought with shards'); await p.click('#wsX');
 await p.click('#bookB'); ok(await p.evaluate(() => document.querySelectorAll('#bookL .li').length > 10), 'book lists combos and parts'); await p.click('#bookX');
 console.log('errors:', errs.join(' | ') || 'none');

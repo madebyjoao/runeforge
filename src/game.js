@@ -1,27 +1,28 @@
 // Runeforge rules: parts grid, stats, combos, shop, waves, combat. No rendering, so it runs in node for the balance sim.
-import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, COMBOS, BASE, ENEMIES, waveList, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, START, GOLD, SHOP, PRICE, PRICE_L, YARD, YARD_RULES } from './data.js';
+import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, COMBOS, BASE, ENEMIES, waveList, regionWaves, REGIONS, FRAMES, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, START, GOLD, SHOP, PRICE, PRICE_L, YARD, YARD_RULES } from './data.js';
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
 // up: Workshop levels { chest, stone, bench, haggle, runeS, wide, tall }
-export function newRun(diff = 'normal', seed = (Math.random() * 1e9) | 0, up = {}) {
-  const D = DIFFS[diff];
+export function newRun(diff = 'normal', seed = (Math.random() * 1e9) | 0, up = {}, opt = {}) {
+  const D = DIFFS[diff], F = FRAMES.find(f => f.id === opt.frame) || FRAMES[0], L = diff === 'legend' ? Math.max(1, opt.legend || 1) : 0;
   const r = { v: 2, diff, seed, wave: 1, phase: 'forge', hurt: 0, nid: 1, grid: [], bench: Array(BENCH + (up.bench || 0)).fill(null), shop: null, rr: SHOP.reroll, freeR: !!up.haggle, freeUsed: false,
-    gold: GOLD.start + 4 * (up.chest || 0), yard: newYard(), kills: 0, special: 0, endless: false, cols: COLS + (up.wide ? 1 : 0), rows: ROWS + (up.tall ? 1 : 0), wallBase: D.wall + 5 * (up.stone || 0) };
-  for (const [t, l, x, y] of START) r.grid.push({ id: r.nid++, t, l, x, y, r: 0 });
+    gold: GOLD.start + 4 * (up.chest || 0), yard: newYard(), kills: 0, special: 0, endless: false, cols: F.grid[0].length + (up.wide ? 1 : 0), rows: F.grid.length + (up.tall ? 1 : 0), wallBase: D.wall + 5 * (up.stone || 0) - (L >= 4 ? 6 : 0),
+    region: opt.region || 'greenvale', frame: F.id, legend: L, hurtFree: true };
+  initFrame(r); for (const [t, l, x, y] of START) { const p = { id: r.nid++, t, l, x, y, r: 0 }; if (fits(r, p, x, y)) r.grid.push(p); else { const s0 = firstFree(r, p); if (s0) { p.x = s0[0]; p.y = s0[1]; r.grid.push(p); } } }
   if (up.runeS) r.bench[0] = { id: r.nid++, t: 'rune', l: 1, r: 0 };
   init(r); makeShop(r); return r;
 }
 // runtime fields that are never saved
-function init(r) { r.R = rng(r.seed + r.wave * 7919); r.foes = []; r.bolts = []; r.queue = []; r.ev = []; r.cool = .5; r.blast = null; r.wall = 0; calc(r); }
-const SAVED = ['v', 'diff', 'seed', 'wave', 'phase', 'hurt', 'nid', 'grid', 'bench', 'shop', 'rr', 'freeR', 'freeUsed', 'gold', 'yard', 'kills', 'special', 'endless', 'cols', 'rows', 'wallBase'];
+function init(r) { initFrame(r); r.R = rng(r.seed + r.wave * 7919); r.foes = []; r.bolts = []; r.queue = []; r.ev = []; r.cool = .5; r.blast = null; r.wall = 0; calc(r); }
+const SAVED = ['v', 'diff', 'seed', 'wave', 'phase', 'hurt', 'nid', 'grid', 'bench', 'shop', 'rr', 'freeR', 'freeUsed', 'gold', 'yard', 'kills', 'special', 'endless', 'cols', 'rows', 'wallBase', 'region', 'frame', 'legend', 'hurtFree'];
 export function save(r) { const o = {}; for (const k of SAVED) o[k] = r[k]; if (o.phase === 'fight') o.phase = 'forge'; return JSON.stringify(o); }
 export function load(s) {
   try {
     const r = JSON.parse(s); if (!r || !DIFFS[r.diff]) return null;
     if (r.v === 1) { Object.assign(r, { v: 2, gold: 8, shop: null, rr: SHOP.reroll, freeR: false, freeUsed: false, endless: false, cols: COLS, rows: ROWS, wallBase: DIFFS[r.diff].wall }); delete r.offer; delete r.spark; }
     if (r.v !== 2) return null;
-    r.hurt = +r.hurt || 0; r.gold = +r.gold || 0; r.yard = { ...newYard(), ...(r.yard || {}) }; r.yard.carry = { ore: 0, crates: [], ...(r.yard.carry || {}) };
+    r.hurt = +r.hurt || 0; r.gold = +r.gold || 0; r.region = r.region || 'greenvale'; r.frame = r.frame || 'classic'; r.legend = r.legend || 0; r.yard = { ...newYard(), ...(r.yard || {}) }; r.yard.carry = { ore: 0, crates: [], ...(r.yard.carry || {}) };
     const fix = p => p && PARTS[p.t] ? (p.r = p.r || 0, p) : null;
     r.grid = (r.grid || []).map(fix).filter(Boolean); r.bench = (r.bench || []).map(fix); while (r.bench.length < BENCH) r.bench.push(null);
     init(r); if (r.phase === 'forge' && !r.shop) makeShop(r); return r;
@@ -37,7 +38,10 @@ export function shapeOf(p) {
 }
 export const cellsOf = (p) => shapeOf(p).map(([cx, cy]) => [p.x + cx, p.y + cy]);
 export function occ(r, skip) { const o = Array(r.cols * r.rows).fill(null); for (const p of r.grid) { if (p === skip) continue; for (const [x, y] of cellsOf(p)) if (x < r.cols && y < r.rows) o[y * r.cols + x] = p; } return o; }
-export function fits(r, p, x, y, rot = p.r) { const o = occ(r, p); for (const [cx, cy] of shapeOf({ t: p.t, r: rot })) { const X = x + cx, Y = y + cy; if (X < 0 || Y < 0 || X >= r.cols || Y >= r.rows || o[Y * r.cols + X]) return false; } return true; }
+export function fits(r, p, x, y, rot = p.r) { const o = occ(r, p); for (const [cx, cy] of shapeOf({ t: p.t, r: rot })) { const X = x + cx, Y = y + cy; if (X < 0 || Y < 0 || X >= r.cols || Y >= r.rows || o[Y * r.cols + X] || r.mask[Y * r.cols + X]) return false; } return true; }
+// the frame's grid shape: masked cells can't hold parts; Workshop columns and rows are always open
+function initFrame(r) { const F = FRAMES.find(f => f.id === r.frame) || FRAMES[0]; r.mask = Array(r.cols * r.rows).fill(false); F.grid.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'x' && x < r.cols && y < r.rows) r.mask[y * r.cols + x] = true; })); r.base = { ...BASE, ...F.base }; }
+function firstFree(r, p) { for (let y = 0; y < r.rows; y++) for (let x = 0; x < r.cols; x++) if (fits(r, p, x, y)) return [x, y]; return null; }
 export const canMerge = (a, b) => a && b && a !== b && a.t === b.t && a.l === b.l && a.l < MAXL;
 function take(r, p) { r.grid = r.grid.filter(q => q !== p); const i = r.bench.indexOf(p); if (i >= 0) r.bench[i] = null; }
 export function place(r, p, x, y) { if (!fits(r, p, x, y)) return false; take(r, p); p.x = x; p.y = y; r.grid.push(p); calc(r); return true; }
@@ -69,7 +73,7 @@ export function calc(r) {
     else { const rows = new Set(cellsOf(s).map(c => c[1])); for (const q of r.grid) if (q !== s && !PARTS[q.t].link && cellsOf(q).some(c => rows.has(c[1]))) seen.add(q); }
     for (const q of seen) { if (PARTS[q.t].noLink) continue; boost[q.id] += amt; links.push([s.id, q.id]); }
   }
-  const st = { ...BASE };
+  const st = { ...(r.base || BASE) };
   for (const p of r.grid) { const d = PARTS[p.t]; if (d.link) continue; st[d.st] += partValue(p, boost[p.id]); }
   if (combos.includes('marksman')) { st.crit += 8; st.critd += 40; }
   if (combos.includes('siege')) st.dmg *= 1.15;
@@ -99,7 +103,7 @@ export function makeShop(r) {
   while (out.length < SHOP.n) {
     const t = randPart(r); if (out.filter(o => o.t === t).length > 1) continue;
     let l = 1; if (r.R() < up) l = 2; if (r.wave >= 7 && r.R() < .06) l = 3; if (r.wave > 12 && r.R() < .1) l = 3;
-    const it = { t, l, sold: false }; it.price = priceOf(it); out.push(it);
+    const it = { t, l, sold: false }; it.price = priceOf(it) + (r.legend >= 3 ? 1 : 0); out.push(it);
   }
   r.shop = out; return out;
 }
@@ -115,12 +119,13 @@ export function reroll(r) { const c = rerollCost(r); if (r.gold < c) return fals
 export function startWave(r) {
   if (r.phase !== 'forge') return; if (r.yard.loot >= 1) { const g = Math.floor(r.yard.loot); r.gold += g; r.yard.loot -= g; r.ev.push({ e: 'bank', gold: g }); }
   r.phase = 'fight'; r.t = 0; r.foes = []; r.bolts = []; r.R = rng(r.seed + r.wave * 7919);
-  const q = []; for (const [type, n, gap, t0] of waveList(r.wave)) for (let i = 0; i < n; i++) q.push({ at: t0 + i * gap, type });
+  const q = []; for (const [type, n, gap, t0] of regionWaves(r.region, r.wave)) for (let i = 0; i < n; i++) q.push({ at: t0 + i * gap, type });
   q.sort((a, b) => a.at - b.at); r.queue = q; r.ev.push({ e: 'wave', n: r.wave });
 }
 function spawn(r, type) {
-  const E = ENEMIES[type], hp = Math.round(E.hp * Math.pow(HP_GROW, r.wave - 1) * DIFFS[r.diff].hp);
-  const f = { id: r.nid++, type, x: (r.R() - .5) * 2 * PATH.half * (E.boss ? .2 : 1), z: PATH.start - r.R() * 3, hp, max: hp, sp: E.sp * (.92 + r.R() * .16), state: 'walk', dead: 0, burn: 0, bt: 0, tick: 0, slowT: 0, slow: 0 };
+  const E = ENEMIES[type], RG = REGIONS.find(q => q.id === r.region) || REGIONS[0], L = r.legend || 0;
+  const hp = Math.round(E.hp * Math.pow(HP_GROW, r.wave - 1) * DIFFS[r.diff].hp * RG.hp * (1 + .2 * Math.max(0, L - 1)) * (E.boss && L >= 5 ? 1.5 : 1));
+  const f = { id: r.nid++, type, x: (r.R() - .5) * 2 * PATH.half * (E.boss ? .2 : 1), z: PATH.start - r.R() * 3, hp, max: hp, sp: E.sp * (.92 + r.R() * .16) * (L >= 2 ? 1.1 : 1), state: 'walk', dead: 0, ht: (E.heal ? E.heal.every * r.R() : 0), st: (E.summon ? 3 : 0), burn: 0, bt: 0, tick: 0, slowT: 0, slow: 0 };
   r.foes.push(f); r.ev.push({ e: 'spawn', f }); return f;
 }
 const alive = (r) => r.foes.filter(f => f.state !== 'dead');
@@ -132,7 +137,7 @@ export function damage(r, f, dmg, crit, kind) {
   f.hp -= dmg; r.ev.push({ e: 'hit', id: f.id, dmg, crit, kind });
   if (f.hp <= 0) { f.state = 'dead'; f.dead = 0; r.kills++; const g = ENEMIES[f.type].gold; r.yard.loot += g; r.ev.push({ e: 'kill', id: f.id, type: f.type, gold: g }); }
 }
-function onHit(r, f) { const s = r.stats; if (s.burn > 0) { f.burn = s.burn; f.bt = 3; } if (s.slow > 0) { f.slow = s.slow / 100; f.slowT = 2; } }
+function onHit(r, f) { const s = r.stats; if (s.burn > 0 && !ENEMIES[f.type].noBurn) { f.burn = s.burn; f.bt = 3; } if (s.slow > 0) { f.slow = s.slow / 100; f.slowT = 2; } }
 export const ballistaPos = { x: 0, y: 4.3, z: 1.3 };
 export function step(r, dt) {
   if (r.phase !== 'fight') return;
@@ -141,9 +146,13 @@ export function step(r, dt) {
   for (const f of r.foes) {
     if (f.state === 'dead') { f.dead += dt; continue; }
     if (f.slowT > 0) f.slowT -= dt;
+    const E = ENEMIES[f.type];
+    if (E.heal) { f.ht -= dt; if (f.ht <= 0) { f.ht = E.heal.every; let n = 0; for (const g of r.foes) if (g.state !== 'dead' && g !== f && g.hp < g.max && Math.hypot(g.x - f.x, g.z - f.z) <= E.heal.r) { const a = Math.min(g.max - g.hp, g.max * E.heal.amt); g.hp += a; n++; r.ev.push({ e: 'heal', id: g.id, amt: a }); } if (n) r.ev.push({ e: 'healcast', id: f.id }); } }
+    if (E.regen && f.hp < f.max) f.hp = Math.min(f.max, f.hp + f.max * E.regen * dt);
+    if (E.summon && f.state === 'walk') { f.st -= dt; if (f.st <= 0) { f.st = E.summon.every; for (let i = 0; i < E.summon.n; i++) { const m = spawn(r, E.summon.type); m.x = Math.max(-PATH.half, Math.min(PATH.half, f.x + (i - 1) * 1.2)); m.z = f.z - .8; } r.ev.push({ e: 'summon', id: f.id }); } }
     if (f.bt > 0) { f.bt -= dt; f.tick -= dt; if (f.tick <= 0) { f.tick = .5; damage(r, f, f.burn * .5, false, 'burn'); if (f.state === 'dead') continue; } }
     if (f.state === 'walk') { f.z += f.sp * (f.slowT > 0 ? 1 - f.slow : 1) * dt; if (f.z >= PATH.wallZ) { f.z = PATH.wallZ; f.state = 'bash'; r.ev.push({ e: 'reach', id: f.id }); } }
-    else { r.hurt += ENEMIES[f.type].wd * (f.slowT > 0 ? 1 - f.slow * .5 : 1) * dt; r.wall = Math.max(0, r.wallMax - r.hurt); if (r.wall <= 0) { r.phase = 'lost'; r.ev.push({ e: 'lost' }); return; } }
+    else { r.hurtFree = false; r.hurt += ENEMIES[f.type].wd * (f.slowT > 0 ? 1 - f.slow * .5 : 1) * dt; r.wall = Math.max(0, r.wallMax - r.hurt); if (r.wall <= 0) { r.phase = 'lost'; r.ev.push({ e: 'lost' }); return; } }
   }
   r.foes = r.foes.filter(f => f.state !== 'dead' || f.dead < 2.2);
   r.special = Math.min(1, r.special + dt / SPECIAL.charge * (1 + st.spec / 100));

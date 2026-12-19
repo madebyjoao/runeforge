@@ -28,10 +28,11 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   cv.addEventListener('webglcontextlost', (e) => e.preventDefault()); R.setPixelRatio(Math.min(devicePixelRatio, low ? 1.25 : 2)); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05; R.shadowMap.enabled = true; R.shadowMap.type = low ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   const S = new THREE.Scene(); S.fog = new THREE.Fog(0xcfd9dc, 45, 150);
   const cam = new THREE.PerspectiveCamera(50, 1, .1, 600);
-  S.add(new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false,
+  const skyU = { top: { value: new THREE.Color(.28, .52, .82) }, hor: { value: new THREE.Color(.93, .88, .78) }, sunc: { value: new THREE.Color(1, .85, .6) } };
+  S.add(new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyU,
     vertexShader: 'varying vec3 vp;void main(){vp=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: 'varying vec3 vp;void main(){float h=max(vp.y,0.);vec3 top=vec3(.28,.52,.82),hor=vec3(.93,.88,.78);vec3 c=mix(hor,top,pow(h,.55));vec3 sd=normalize(vec3(-.5,.35,-.8));float s=max(dot(normalize(vp),sd),0.);c+=vec3(1.,.85,.6)*pow(s,40.)*.6+vec3(1.,.95,.8)*pow(s,600.)*2.;gl_FragColor=vec4(c,1.);}' })));
-  S.add(new THREE.HemisphereLight(0xcfe3ff, 0x4d5a2c, 1.15));
+    fragmentShader: 'uniform vec3 top;uniform vec3 hor;uniform vec3 sunc;varying vec3 vp;void main(){float h=max(vp.y,0.);vec3 c=mix(hor,top,pow(h,.55));vec3 sd=normalize(vec3(-.5,.35,-.8));float s=max(dot(normalize(vp),sd),0.);c+=sunc*pow(s,40.)*.6+sunc*pow(s,600.)*2.;gl_FragColor=vec4(c,1.);}' })));
+  const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x4d5a2c, 1.15); S.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.6); sun.position.set(-18, 30, -22); sun.castShadow = true; const sm = low ? 1024 : 2048; sun.shadow.mapSize.set(sm, sm);
   Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 30, bottom: -30, near: 1, far: 120 }); sun.shadow.bias = -.0004; sun.shadow.normalBias = .03; S.add(sun); S.add(sun.target); sun.target.position.set(0, 0, -14);
 
@@ -46,11 +47,11 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   [[-90, -170, 70, 22], [-10, -200, 90, 30], [80, -175, 75, 26], [150, -120, 60, 18], [-150, -110, 60, 20]].forEach(([x, z, r, h]) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 8), hillM); m.scale.y = h / r; m.position.set(x, 0, z); S.add(m); });
   const mtM = new THREE.MeshStandardMaterial({ color: 0x7d8ea2, roughness: 1, flatShading: true });
   [[-60, -280, 70, 80], [30, -300, 90, 110], [120, -270, 70, 70]].forEach(([x, z, r, h]) => { const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), mtM); m.position.set(x, h / 2 - 6, z); S.add(m); });
-  const rr = srand(42), prop = (k, h) => shadows(fit(SU.clone(G[k].scene), h));
+  const rr = srand(42), prop = (k, h) => shadows(fit(SU.clone(G[k].scene), h)); const scatG = { green: new THREE.Group() }; S.add(scatG.green); const S0 = S; { const S = scatG.green;
   for (let i = 0; i < (low ? 40 : 70); i++) { const side = rr() < .5 ? -1 : 1; const t = prop(['Tree1', 'Tree2', 'Tree3'][i % 3], 5 + rr() * 3.5); t.position.set(side * (8 + rr() * 38), 0, -6 - rr() * 80); t.rotation.y = rr() * 6; S.add(t); }
   for (let i = 0; i < 26; i++) { const side = rr() < .5 ? -1 : 1; const t = prop(['RockA', 'RockB', 'RockC'][i % 3], .5 + rr() * 1.4); t.position.set(side * (5.2 + rr() * 14), 0, -4 - rr() * 60); t.rotation.y = rr() * 6; S.add(t); }
   for (let i = 0; i < (low ? 30 : 60); i++) { const side = rr() < .5 ? -1 : 1; const t = prop(i % 4 ? 'Grass' : 'Flowers', .45 + rr() * .3); t.position.set(side * (4.8 + rr() * 16), 0, -3 - rr() * 55); t.rotation.y = rr() * 6; shadows(t, false, true); S.add(t); }
-  for (let i = 0; i < 14; i++) { const side = rr() < .5 ? -1 : 1; const t = prop('Bush', 1 + rr() * .6); t.position.set(side * (6 + rr() * 12), 0, -5 - rr() * 40); S.add(t); }
+  for (let i = 0; i < 14; i++) { const side = rr() < .5 ? -1 : 1; const t = prop('Bush', 1 + rr() * .6); t.position.set(side * (6 + rr() * 12), 0, -5 - rr() * 40); S.add(t); } }
 
   // the wall
   const wallG = new THREE.Group(); S.add(wallG);
@@ -134,6 +135,43 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     rack.clear(); for (let b = 1; b < r.stats.bolts; b++) { const m = mkBolt(); m.scale.setScalar(.7); m.position.set(0, b * .09 - .1, 0); rack.add(m); }
   }
 
+
+  /* ================= region looks ================= */
+  const LOOKS = {
+    green:   { top: [.28, .52, .82], hor: [.93, .88, .78], sun: [1, .85, .6], fog: 0xcfd9dc, hemi: [0xcfe3ff, 0x4d5a2c, 1.15], sunI: 2.6, sunC: 0xfff0d8, grass: ['#5f8f38', '#6f9e40', '#527f30', '#7aa94a'], path: 0xffffff, hill: 0x4f7a3a, mt: 0x7d8ea2 },
+    marsh:   { top: [.32, .42, .4], hor: [.72, .78, .66], sun: [.8, .9, .6], fog: 0x9aa892, hemi: [0xb8c8b0, 0x3a4228, 1], sunI: 1.7, sunC: 0xe8f0d0, grass: ['#4a5a30', '#56663a', '#3e4a28', '#5e6a40'], path: 0x8a8a70, hill: 0x3c4a2c, mt: 0x5a6a62 },
+    frost:   { top: [.42, .6, .86], hor: [.9, .94, .98], sun: [.9, .95, 1], fog: 0xdfe8f0, hemi: [0xeaf2ff, 0x8a9ab0, 1.25], sunI: 2.4, sunC: 0xf4f8ff, grass: ['#e6edf4', '#d6e0ea', '#f4f8fb', '#c8d4e0'], path: 0xb8c4d0, hill: 0xd8e2ec, mt: 0xb8c8dc },
+    ember:   { top: [.42, .22, .2], hor: [.98, .62, .38], sun: [1, .55, .3], fog: 0xd89a70, hemi: [0xffc8a0, 0x5a2a18, 1.05], sunI: 2.4, sunC: 0xffb070, grass: ['#8a5a36', '#9a6a40', '#704428', '#a8764a'], path: 0xc88a60, hill: 0x7a4a2a, mt: 0x6a3a2a },
+    citadel: { top: [.06, .07, .14], hor: [.24, .22, .34], sun: [.6, .5, .9], fog: 0x2e2c3e, hemi: [0x6a6a9a, 0x1a1820, .8], sunI: 1.1, sunC: 0xb0a8ff, grass: ['#34343c', '#2a2a32', '#3e3e48', '#262630'], path: 0x6a6070, hill: 0x24242c, mt: 0x34324a },
+  };
+  const grassC = grassT.image, gx = grassC.getContext('2d');
+  function paintGrass(cols) { gx.fillStyle = cols[0]; gx.fillRect(0, 0, 512, 512); const r = srand(7); for (let i = 0; i < 14000; i++) { const v = r(); gx.fillStyle = v < .33 ? cols[1] : v < .66 ? cols[2] : cols[3]; gx.fillRect(r() * 512, r() * 512, 2 + r() * 3, 1 + r() * 3); } for (let i = 0; i < 60; i++) { gx.fillStyle = 'rgba(20,20,20,.1)'; gx.beginPath(); gx.arc(r() * 512, r() * 512, 20 + r() * 50, 0, 7); gx.fill(); } grassT.needsUpdate = true; }
+  function scatterFor(look) {
+    if (scatG[look]) return scatG[look]; const g = new THREE.Group(); scatG[look] = g; S.add(g); const r = srand(look.length * 97);
+    const P = (k, h, x, z, snow) => { const t = prop(k, h); if (snow) t.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.lerp(new THREE.Color(1, 1, 1), snow); } }); t.position.set(x, 0, z); t.rotation.y = r() * 6; g.add(t); };
+    const side = () => r() < .5 ? -1 : 1, n = low ? .6 : 1;
+    if (look === 'frost') { for (let i = 0; i < 60 * n; i++) P(['Tree1', 'Tree2', 'Tree3'][i % 3], 5 + r() * 3.5, side() * (8 + r() * 38), -6 - r() * 80, .65); for (let i = 0; i < 26; i++) P(['RockA', 'RockC'][i % 2], .5 + r() * 1.4, side() * (5.2 + r() * 14), -4 - r() * 60, .55); }
+    else if (look === 'ember') { for (let i = 0; i < 40 * n; i++) P(['Cactus1', 'Cactus2', 'Stump'][i % 3], 1.2 + r() * 1.8, side() * (6 + r() * 30), -6 - r() * 75); for (let i = 0; i < 40; i++) P(['RockA', 'RockB', 'RockC'][i % 3], .6 + r() * 2, side() * (5.2 + r() * 20), -4 - r() * 70); }
+    else { for (let i = 0; i < 55 * n; i++) P(['Dead1', 'Dead2'][i % 2], 4 + r() * 3.5, side() * (8 + r() * 36), -6 - r() * 80); for (let i = 0; i < 30; i++) P(['RockB', 'RockA', 'Stump'][i % 3], .6 + r() * 1.4, side() * (5.2 + r() * 16), -4 - r() * 60); if (look === 'marsh') for (let i = 0; i < 16; i++) P('Bush', .8 + r() * .5, side() * (6 + r() * 12), -5 - r() * 40); }
+    return g;
+  }
+  let lookNow = 'green';
+  function setLook(look) {
+    const L = LOOKS[look] || LOOKS.green; lookNow = look in LOOKS ? look : 'green';
+    skyU.top.value.setRGB(...L.top); skyU.hor.value.setRGB(...L.hor); skyU.sunc.value.setRGB(...L.sun); S.fog.color.setHex(L.fog);
+    hemi.color.setHex(L.hemi[0]); hemi.groundColor.setHex(L.hemi[1]); hemi.intensity = L.hemi[2]; sun.intensity = L.sunI; sun.color.setHex(L.sunC);
+    paintGrass(L.grass); path.material.color.setHex(L.path); hillM.color.setHex(L.hill); mtM.color.setHex(L.mt);
+    for (const [k, g] of Object.entries(scatG)) g.visible = false; scatterFor(lookNow).visible = true;
+  }
+  // frames change the look of the ballista a little
+  const frameBits = new THREE.Group(); kick.add(frameBits);
+  function setFrame(id) {
+    frameBits.clear(); kick.scale.set(1, 1, 1);
+    if (id === 'repeater') { kick.scale.set(.85, .85, .9); const box = new THREE.Mesh(new THREE.BoxGeometry(.5, .45, .7), woodD); box.position.set(0, .4, .2); frameBits.add(box); for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(.52, .05, .72), iron); b.position.set(0, .22 + i * .13, .2); frameBits.add(b); } }
+    else if (id === 'siege') { kick.scale.set(1.25, 1.2, 1.2); for (const sx of [-1, 1]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(.3, .3, .12, 14), iron); w.rotation.z = Math.PI / 2; w.position.set(sx * .45, -.2, .8); frameBits.add(w); } }
+    else if (id === 'rune') { for (let i = 0; i < 3; i++) { const c = new THREE.Mesh(new THREE.OctahedronGeometry(.12), runeM); c.position.set((i - 1) * .25, .32, .6); frameBits.add(c); } const ringR = new THREE.Mesh(new THREE.TorusGeometry(.3, .04, 6, 18), runeM); ringR.position.set(0, .1, -.9); frameBits.add(ringR); }
+    shadows(frameBits);
+  }
   /* particles */
   const parts = [], pool = [];
   function puff(pos, vel, life, s0, s1, c0, c1, add = true) {
@@ -148,14 +186,16 @@ export function makeWorld(cv, host, fxEl, G, opt) {
 
   /* enemies */
   const clipsM = [...G.MoveM.animations, ...G.GenM.animations], clipsL = [...G.MoveL.animations, ...G.GenL.animations];
-  const clip = (rig, n) => (rig === 'L' ? clipsL : clipsM).find(a => a.name === n);
+  const clip = (rig, n, model) => rig === 'Q' ? G[model].animations.find(a => a.name.endsWith('|' + n)) : (rig === 'L' ? clipsL : clipsM).find(a => a.name === n);
   const mobs = new Map();
   function addMob(f) {
-    const E = ENEMIES[f.type], o = SU.clone(G[E.model].scene), g = shadows(fit(o, E.h), true, false);
+    const E = ENEMIES[f.type], o = SU.clone(G[E.model].scene), g = shadows(fit(o, E.h, E.rig === 'Q'), true, false);
     o.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.frustumCulled = false; } });
     if (E.big) o.traverse(m => { if (m.isMesh && m.material.color) m.material.color.multiplyScalar(.75).add(new THREE.Color(.12, .04, .02)); });
+    if (E.tint) o.traverse(m => { if (m.isMesh && m.material.color) m.material.color.multiplyScalar(.55).add(new THREE.Color(...E.tint)); });
+    if (f.type === 'wolf') o.traverse(m => { if (m.isMesh && m.material.color) m.material.color.multiplyScalar(.6); });
     g.position.set(f.x, 0, f.z); S.add(g);
-    const mx = new THREE.AnimationMixer(o); const walk = mx.clipAction(clip(E.rig, E.walk)); walk.play(); walk.time = Math.random();
+    const mx = new THREE.AnimationMixer(o); const walk = mx.clipAction(clip(E.rig, E.walk, E.model)); walk.play(); walk.time = Math.random();
     const mats = []; o.traverse(m => { if (m.isMesh) mats.push(m.material); });
     const hb = document.createElement('div'); hb.className = 'hb' + (E.big || E.boss ? ' big' : '') + (E.ar ? ' ar' : ''); hb.innerHTML = '<i></i>'; fxEl.appendChild(hb);
     const mob = { g, o, mx, walk, mats, hb, E, state: 'walk', flash: 0 }; mobs.set(f.id, mob); return mob;
@@ -183,8 +223,8 @@ export function makeWorld(cv, host, fxEl, G, opt) {
       num(m.g.position.clone().add(V(0, m.E.h + .3, 0)), Math.round(e.dmg) + (e.crit ? '!' : ''), e.crit ? 'crit' : e.kind === 'boom' ? 'boom' : m.E.ar && !r?.stats?.pierce ? 'arm' : '');
     }
     else if (e.e === 'miss') { const p = V(e.x, .1, e.z); dust(p, 4, 0xb59a72); if (!e.late) num(V(e.x, 1.2, e.z), 'miss', 'miss'); }
-    else if (e.e === 'kill') { const m = mobs.get(e.id); if (!m) return; if (e.gold >= 1) num(m.g.position.clone().add(V(0, m.E.h + .9, 0)), '+' + e.gold + ' gold', 'gold'); m.state = 'dead'; m.dead = 0; m.walk.stop(); const d = m.mx.clipAction(clip(m.E.rig, 'Death_A')); d.setLoop(THREE.LoopOnce); d.clampWhenFinished = true; d.reset().play(); m.hb.style.display = 'none'; }
-    else if (e.e === 'reach') { const m = mobs.get(e.id); if (!m) return; m.state = 'bash'; m.walk.fadeOut(.2); const a = m.mx.clipAction(clip(m.E.rig, m.E.rig === 'L' ? 'Idle_B' : 'Throw')); a.reset().fadeIn(.2).play(); }
+    else if (e.e === 'kill') { const m = mobs.get(e.id); if (!m) return; if (e.gold >= 1) num(m.g.position.clone().add(V(0, m.E.h + .9, 0)), '+' + e.gold + ' gold', 'gold'); m.state = 'dead'; m.dead = 0; m.walk.stop(); const d = m.mx.clipAction(clip(m.E.rig, m.E.rig === 'Q' ? 'Death' : 'Death_A', m.E.model)); d.setLoop(THREE.LoopOnce); d.clampWhenFinished = true; d.reset().play(); m.hb.style.display = 'none'; }
+    else if (e.e === 'reach') { const m = mobs.get(e.id); if (!m) return; m.state = 'bash'; m.walk.fadeOut(.2); const a = m.mx.clipAction(clip(m.E.rig, m.E.rig === 'L' ? 'Idle_B' : m.E.rig === 'Q' ? 'Attack' : 'Throw', m.E.model)); a.reset().fadeIn(.2).play(); }
     else if (e.e === 'special') { tipM.getWorldPosition(tip); blastMesh = mkBolt(true); blastFrom = tip.clone(); S.add(blastMesh); kick.position.z = .45; shake = .15; }
     else if (e.e === 'boom') {
       const p = V(e.x, .3, e.z); shake = .6; if (blastMesh) { S.remove(blastMesh); blastMesh = null; }
@@ -192,6 +232,9 @@ export function makeWorld(cv, host, fxEl, G, opt) {
       for (let q = 0; q < 14; q++) dust(p, 1, 0x9a8a70);
       boomRing.position.set(e.x, .08, e.z); boomRing.userData.t = 0; boomRing.visible = true;
     }
+    else if (e.e === 'heal') { const m = mobs.get(e.id); if (!m) return; num(m.g.position.clone().add(V(0, m.E.h + .2, 0)), '+' + Math.round(e.amt), 'heal'); for (let q = 0; q < 4; q++) puff(m.g.position.clone().add(V(rnd(.6), m.E.h * Math.random(), rnd(.6))), V(0, 1.4, 0), .7, .3, .1, 0xffffff, 0xb8ffcf); }
+    else if (e.e === 'healcast') { const m = mobs.get(e.id); if (!m) return; for (let q = 0; q < 14; q++) { const a = q / 14 * 6.28; puff(m.g.position.clone().add(V(Math.cos(a) * 1.5, .3, Math.sin(a) * 1.5)), V(Math.cos(a) * 2, 1, Math.sin(a) * 2), .6, .4, .2, 0xeaffea, 0x9adfaa); } }
+    else if (e.e === 'summon') { const m = mobs.get(e.id); if (!m) return; shake = .25; for (let q = 0; q < 24; q++) puff(m.g.position.clone().add(V(rnd(3), .3, -1 + rnd(1.5))), V(rnd(1), 1.5 + Math.random() * 2, rnd(1)), .9, .6, 1.6, 0x9a6adf, 0x2a1440, false); }
     else if (e.e === 'merge' || e.e === 'place') flashT = e.e === 'merge' ? 1 : .5;
   }
   const boomRing = new THREE.Mesh(new THREE.RingGeometry(.8, 1.2, 48), new THREE.MeshBasicMaterial({ color: 0xbfe0ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })); boomRing.rotation.x = -Math.PI / 2; boomRing.visible = false; S.add(boomRing);
@@ -477,6 +520,6 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   function setRod(on) { if (!rodM) return; rodM.visible = on; if (on) { rodM.position.set(smith.position.x - .6, .9, smith.position.z); rodM.rotation.set(0, 0, .9); } }
   function showYard(on) { yardG.visible = true; for (const P of [...Object.values(pads), ...Object.values(homePads)]) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(visitorsM).forEach(m => m.lb.style.display = 'none'); if (!on) Object.values(homePads).forEach(P => { P.txt = '\u0000'; }); if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
   return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { if (v !== view) { view = v; if (v !== 'yard') showYard(false); } }, render: () => R.render(S, cam), R,
-    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId, addHome, homeAt, showFish, setRod, homeReady: () => !!HG,
+    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId, setLook, setFrame, addHome, homeAt, showFish, setRod, homeReady: () => !!HG,
     reach(id, from) { if (from) smith.position.set(from[0], 0, from[1]); const hpd = homePads[id], gp = hpd ? [hpd.x, hpd.z] : YARD[id].pad, at = () => hpd ? homeAt() : atPad(); for (let i = 0; i < 400; i++) { if (at() === id) return true; const dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz) || 1; moveSmith(dx / d, dz / d, 1 / 30); } return at() === id; }, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
 }

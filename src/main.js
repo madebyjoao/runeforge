@@ -6,6 +6,8 @@ import { loadModels, makeWorld } from './world.js';
 import { sfx, unlock, setSound } from './audio.js';
 import { ICON, SICON } from './icons.js';
 import * as Hm from './home.js';
+import * as M from './meta.js';
+import { REGIONS, FRAMES, LEGEND } from './data.js';
 
 const $ = (id) => document.getElementById(id);
 const TEST = location.hash.includes('test');
@@ -15,6 +17,12 @@ let meta = { v: 1, diff: 'normal', wins: {}, best: {}, hints: {}, sound: 1, q: '
 try { const m = JSON.parse(store.get(META_KEY)); if (m && m.v === 1) meta = { ...meta, ...m }; } catch (e) { }
 for (const k of ['wins', 'best', 'hints', 'up', 'found', 'seen', 'endless']) meta[k] = meta[k] || {};
 meta.home = Hm.loadHome(meta.home);
+for (const k of ['rwins', 'lwins', 'st', 'tro']) meta[k] = meta[k] || {};
+if (meta.coins === undefined) meta.coins = 30;
+meta.region = meta.region || 'greenvale'; meta.frame = meta.frame || 'classic';
+// runs won before the Realm count for Greenvale
+for (const d of ['easy', 'normal', 'hard']) if (meta.wins[d] && !(meta.rwins.greenvale || {})[d]) { meta.rwins.greenvale = meta.rwins.greenvale || {}; meta.rwins.greenvale[d] = 1; }
+if (!meta.st.wins) meta.st.wins = Object.values(meta.wins).reduce((a, b) => a + b, 0);
 const saveMeta = () => store.set(META_KEY, JSON.stringify(meta));
 setSound(!!meta.sound);
 
@@ -32,24 +40,67 @@ function drawPartsBadge() { if (!run) return; const n = run.bench.filter(Boolean
 $('partsB').onclick = () => { unlock(); sfx.click(); setPanel(true); };
 $('panelX').onclick = () => { sfx.click(); setPanel(false); };
 addEventListener('resize', () => requestAnimationFrame(panelVars));
-function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); setView(); layout(); }
-function setView() { const v = screen !== 'run' ? 'home' : run && run.phase === 'forge' ? 'yard' : 'run'; document.body.classList.toggle('yardv', v === 'yard'); if (world) world.setView(v); }
+function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); document.body.classList.toggle('visit', s === 'visit'); setView(); layout(); }
+function setView() { const v = screen === 'visit' ? 'yard' : screen !== 'run' ? 'home' : run && run.phase === 'forge' ? 'yard' : 'run'; document.body.classList.toggle('yardv', v === 'yard'); if (world) world.setView(v); }
 function showHome() {
   if (pendingReload) { location.reload(); return; }
-  setPanel(false); setScreen('home'); hideShop(); closeOv(); if (world) world.clearMobs();
+  setPanel(false); setScreen('home'); hideShop(); closeOv(); if (world) { world.clearMobs(); world.setLook((REGIONS.find(q => q.id === meta.region) || REGIONS[0]).look); }
   const saved = store.get(RUN_KEY); const r = saved && Gm.load(saved);
-  $('contB').disabled = !r; $('contB').style.opacity = r ? 1 : .45; $('contS').textContent = r ? `${DIFFS[r.diff].n}, wave ${r.wave}${r.endless ? ' (endless)' : ''}` : 'No run saved';
+  $('contB').disabled = !r; $('contB').style.display = r ? '' : 'none'; $('contS').textContent = r ? `${REGIONS.find(q => q.id === r.region).n}, ${r.diff === 'legend' ? LEGEND[r.legend - 1].n : DIFFS[r.diff].n}, wave ${r.wave}${r.endless ? ' (endless)' : ''}` : '';
   $('wsS').textContent = meta.shards + ' shards'; const nf = Object.keys(meta.found).length; $('bookS').textContent = `${nf}/${COMBOS.length} combos`;
-  drawDiff(); newArmed = false; $('newB').textContent = 'New run';
+  $('visitS').textContent = meta.coins + ' coins'; const u = M.unclaimed(meta); $('troS').textContent = u ? u + ' to claim' : `${M.TROPHIES.filter(T => M.trophyState(meta, T).claimed).length}/${M.TROPHIES.length}`; $('troS').classList.toggle('on', !!u);
 }
-function drawDiff() { $('diff').innerHTML = Object.entries(DIFFS).map(([k, d]) => `<button data-d="${k}" class="${meta.diff === k ? 'on' : ''}">${d.n}<small>${meta.endless[k] ? 'Best wave ' + meta.endless[k] : meta.wins[k] ? 'Won ' + meta.wins[k] + (meta.wins[k] > 1 ? ' times' : ' time') : meta.best[k] ? 'Best wave ' + meta.best[k] : ' '}</small></button>`).join(''); }
-$('diff').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; meta.diff = b.dataset.d; saveMeta(); drawDiff(); sfx.click(); });
-let newArmed = false;
-$('newB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !newArmed) { newArmed = true; $('newB').textContent = 'Tap again to replace your run'; return; } startRun(Gm.newRun(meta.diff, undefined, meta.up)); };
+/* ---------------- the Realm map ---------------- */
+let pick = { region: meta.region, diff: meta.diff === 'legend' ? 'hard' : meta.diff, frame: meta.frame, legend: 1 };
+const NODES = [[42, 126], [112, 80], [190, 116], [264, 58], [330, 26]];
+function drawRealm() {
+  const ri = REGIONS.findIndex(q => q.id === pick.region);
+  let svg = `<svg viewBox="0 0 370 190"><defs><linearGradient id="pg" x1="0" x2="1"><stop offset="0" stop-color="#3b4a2a"/><stop offset=".5" stop-color="#4a3a2a"/><stop offset="1" stop-color="#2a2038"/></linearGradient></defs><rect width="370" height="190" rx="14" fill="url(#pg)"/>`;
+  svg += `<path d="M${NODES.map(n => n.join(' ')).join(' L')}" stroke="#d9c49a" stroke-width="4" stroke-dasharray="7 7" fill="none" opacity=".7"/>`;
+  REGIONS.forEach((R0, i) => { const [x, y] = NODES[i], open = M.regionOpen(meta, i), st = M.starsIn(meta, R0.id), on = i === ri;
+    svg += `<g class="nd" data-i="${i}"><circle cx="${x}" cy="${y}" r="${on ? 19 : 16}" fill="${open ? ['#5f8f38', '#4a5a30', '#c8d4e0', '#b8643a', '#3a3450'][i] : '#3a3a3a'}" stroke="${on ? '#ffd25a' : open ? '#f3ead6' : '#666'}" stroke-width="${on ? 4 : 2}"/>`;
+    svg += open ? (st === 3 && M.legendBest(meta, R0.id) ? `<text x="${x}" y="${y + 4}" class="st">L${M.legendBest(meta, R0.id)}</text>` : '') : `<path d="M${x - 5} ${y - 1}h10v8h-10z M${x - 3} ${y - 1}v-3a3 3 0 016 0v3" fill="none" stroke="#bbb" stroke-width="2"/>`;
+    svg += `<text x="${x}" y="${y + 32}">${R0.n}</text><text x="${x}" y="${y + 46}" class="${open ? 'st' : 'lk'}">${open ? '★'.repeat(st) + `<tspan opacity=".25">${'★'.repeat(3 - st)}</tspan>` : 'Locked'}</text></g>`; });
+  $('map').innerHTML = svg + '</svg>';
+  const R0 = REGIONS[ri], st = M.starsIn(meta, R0.id);
+  $('rgn').innerHTML = `<b>${R0.n}</b> <span class="str">${'★'.repeat(st)}<span style="opacity:.25">${'★'.repeat(3 - st)}</span></span><p>${R0.txt}</p><small>Boss: ${ENEMIES[R0.boss].n}. Stars: win on Easy, Normal and Hard.${M.legendBest(meta, R0.id) ? ` Best Legend: ${M.legendBest(meta, R0.id)}.` : ''}</small>`;
+  const lgOpen = M.legendOpen(meta, R0.id); if (pick.diff === 'legend' && !lgOpen) pick.diff = 'hard';
+  $('diff').innerHTML = Object.entries(DIFFS).map(([k, d]) => `<button data-d="${k}" class="${pick.diff === k ? 'on' : ''}" ${k === 'legend' && !lgOpen ? 'disabled' : ''}>${d.n}<small>${k === 'legend' ? (lgOpen ? 'Tiers 1-5' : 'Win Hard') : (meta.rwins[R0.id] || {})[k] ? 'Won' : ' '}</small></button>`).join('');
+  const lb = M.legendBest(meta, R0.id); pick.legend = Math.min(pick.legend, lb + 1, 5);
+  $('lgSel').classList.toggle('on', pick.diff === 'legend'); $('lgSel').innerHTML = LEGEND.map((L, i) => `<button data-l="${i + 1}" class="${pick.legend === i + 1 ? 'on' : ''}" ${i + 1 > lb + 1 ? 'disabled' : ''} title="${L.txt}">${i + 1}</button>`).join('');
+  $('frames').innerHTML = FRAMES.map(f => { const open = M.frameOpen(meta, f), g = f.grid; return `<button class="fr${pick.frame === f.id ? ' on' : ''}${open ? '' : ' lock'}" data-f="${f.id}"><b>${f.n}</b><small>${open ? f.txt : `Needs ${f.stars} stars (you have ${M.totalStars(meta)})`}</small><span class="gm" style="grid-template-columns:repeat(${g[0].length},7px)">${g.join('').split('').map(c => `<i class="${c === 'x' ? 'x' : ''}"></i>`).join('')}</span></button>`; }).join('');
+  if (!M.frameOpen(meta, FRAMES.find(f => f.id === pick.frame))) pick.frame = 'classic';
+  $('marchB').textContent = `March to ${R0.n}`; $('marchB').disabled = !M.regionOpen(meta, ri);
+  if (pick.diff === 'legend') $('rgn').querySelector('small').textContent += ` ${LEGEND.slice(0, pick.legend).map(L => L.txt).join(' ')}`;
+  world && world.setLook(R0.look);
+}
+$('map').addEventListener('click', (e) => { const g = e.target.closest('.nd'); if (!g) return; const i = +g.dataset.i; if (!M.regionOpen(meta, i)) { sfx.no(); toast(`Free ${REGIONS[i - 1].n} first`); return; } pick.region = REGIONS[i].id; sfx.click(); drawRealm(); });
+$('diff').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; pick.diff = b.dataset.d; sfx.click(); drawRealm(); });
+$('lgSel').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b || b.disabled) return; pick.legend = +b.dataset.l; sfx.click(); drawRealm(); });
+$('frames').addEventListener('click', (e) => { const b = e.target.closest('.fr'); if (!b) return; const f = FRAMES.find(q => q.id === b.dataset.f); if (!M.frameOpen(meta, f)) { sfx.no(); toast(`Earn ${f.stars} stars to unlock the ${f.n}`); return; } pick.frame = f.id; sfx.click(); drawRealm(); });
+let marchArmed = false;
+$('playB').onclick = () => { unlock(); marchArmed = false; drawRealm(); $('realmO').classList.add('on'); sfx.click(); };
+$('realmX').onclick = () => { $('realmO').classList.remove('on'); showHome(); };
+$('marchB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !marchArmed) { marchArmed = true; $('marchB').textContent = 'Tap again to replace your saved run'; return; }
+  meta.region = pick.region; meta.diff = pick.diff; meta.frame = pick.frame; saveMeta(); $('realmO').classList.remove('on');
+  startRun(Gm.newRun(pick.diff, undefined, meta.up, { region: pick.region, frame: pick.frame, legend: pick.legend })); };
 $('contB').onclick = () => { unlock(); const r = Gm.load(store.get(RUN_KEY)); if (r) startRun(r); };
+/* ---------------- trophies ---------------- */
+let doneSeen = new Set(M.TROPHIES.filter(T => M.trophyState(meta, T).done).map(T => T.id));
+function trophyCheck() { for (const T of M.TROPHIES) if (!doneSeen.has(T.id) && M.trophyState(meta, T).done) { doneSeen.add(T.id); setTimeout(() => toast(`Trophy: ${T.n}! Claim it on the home screen`, 3200), 400); } }
+function drawTrophies() {
+  $('troL').innerHTML = M.TROPHIES.map(T => { const s0 = M.trophyState(meta, T); return `<div class="tr${s0.claimed ? ' got' : ''}"><div class="tx"><b>${T.n}</b><small>${T.txt} · ${T.shards} shards</small><div class="bar"><i style="width:${s0.cur / T.goal * 100}%"></i></div></div><button data-t="${T.id}" ${s0.done && !s0.claimed ? '' : 'disabled'}>${s0.claimed ? 'Claimed' : s0.done ? 'Claim' : `${s0.cur}/${T.goal}`}</button></div>`; }).join('');
+}
+$('troL').addEventListener('click', (e) => { const b = e.target.closest('button[data-t]'); if (!b || b.disabled) return; const n = M.claim(meta, b.dataset.t); if (n) { saveMeta(); sfx.merge(); toast(`+${n} rune shards`); drawTrophies(); } });
+$('troB').onclick = () => { drawTrophies(); $('troO').classList.add('on'); sfx.click(); };
+$('troX').onclick = () => { $('troO').classList.remove('on'); showHome(); };
+/* ---------------- visit the Homestead between runs ---------------- */
+const visitStub = { foes: [], bolts: [], phase: 'visit', stats: { rate: 1 }, cool: 0, wall: 1, wallMax: 1, hurt: 0, grid: [], yard: Gm.newYard(), special: 0 };
+$('visitB').onclick = () => { unlock(); sfx.click(); world.setLook('green'); world.setSmith(0, 24.5); setScreen('visit'); world.snapCam(); hint('visit', 'Your Homestead. Crops grow and visitors come while you hold the wall in runs.'); };
+$('visitX').onclick = () => { hsClose(); $('fishX').onclick(); $('diceX').onclick(); showHome(); };
 let knownCombos = new Set();
 function startRun(r) {
-  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); world.setSmith(0, 7.2); setPanel(false); setScreen('run'); world.snapCam(); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
+  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); world.setSmith(0, 7.2); world.setLook(REGIONS.find(q => q.id === run.region).look); world.setFrame(run.frame); setPanel(false); setScreen('run'); world.snapCam(); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
   if (run.wave === 1 && run.phase === 'forge') hint('walk', 'Hold and drag on the yard to walk. Visit the Merchant to buy parts.');
 }
 function saveRun() { if (run && run.phase === 'forge') store.set(RUN_KEY, Gm.save(run)); }
@@ -222,8 +273,8 @@ function hideTip() { $('tip').classList.remove('on'); }
 function flushEvents() {
   for (const e of run.ev) {
     world.onEvent(e, run);
-    if (e.e === 'shot') sfx.shot(); else if (e.e === 'hit') { if (e.kind !== 'burn') sfx.hit(e.crit); } else if (e.e === 'miss' && !e.late) sfx.miss(); else if (e.e === 'kill') sfx.kill();
-    else if (e.e === 'merge') { sfx.merge(); toast(`${PARTS[e.t].n} merged to level ${ROM[e.l]}`); }
+    if (e.e === 'shot') sfx.shot(); else if (e.e === 'hit') { if (e.kind !== 'burn') sfx.hit(e.crit); } else if (e.e === 'miss' && !e.late) sfx.miss(); else if (e.e === 'kill') { sfx.kill(); M.bump(meta, 'kills'); if (ENEMIES[e.type].boss) { M.bump(meta, 'bosses'); if (e.type === 'necro') M.bump(meta, 'necro'); trophyCheck(); } }
+    else if (e.e === 'merge') { M.bump(meta, 'merges'); M.best(meta, 'maxLevel', e.l); trophyCheck(); sfx.merge(); toast(`${PARTS[e.t].n} merged to level ${ROM[e.l]}`); }
     else if (e.e === 'buy') sfx.coin();
     else if (e.e === 'built') { sfx.merge(); banner(YARD[e.id].n, YARD[e.id].txt || ''); world.yardEvent('built', e.id); drawStats(); }
     else if (e.e === 'forged') { sfx.place(); world.yardEvent('forged'); toast(`Forged: ${PARTS[e.t].n}${e.l > 1 ? ' level ' + ROM[e.l] : ''}`); }
@@ -231,7 +282,7 @@ function flushEvents() {
     else if (e.e === 'repair') { hud(); }
     else if (e.e === 'bank') toast(`${e.gold} gold from the Loot Chest was added`);
     else if (e.e === 'helperGold') toast(`Your Apprentice brought in ${e.gold} gold`);
-    else if (e.e === 'wave') { sfx.horn(); banner(`Wave ${e.n}`, e.n === WAVES ? 'The Grave Colossus is coming' : e.n === 5 ? 'A Bone Captain leads this one' : e.n === 4 ? 'Armoured warriors: Bodkin Heads cut through armour' : e.n > WAVES && e.n % 5 === 0 ? 'A Grave Colossus is coming' : ''); }
+    else if (e.e === 'wave') { sfx.horn(); banner(e.n === 1 ? REGIONS.find(q => q.id === run.region).n : `Wave ${e.n}`, e.n === 1 ? `Wave 1 of ${WAVES}` : e.n === WAVES ? `${ENEMIES[REGIONS.find(q => q.id === run.region).boss].n} is coming` : e.n === 5 ? 'A Bone Captain leads this one' : e.n === 4 ? 'Armoured warriors: Bodkin Heads cut through armour' : e.n > WAVES && e.n % 5 === 0 ? 'A Grave Colossus is coming' : ''); }
     else if (e.e === 'boom') sfx.boom();
     else if (e.e === 'cleared') { for (const he of Hm.newDay(meta.home)) { if (he.e === 'visitor') setTimeout(() => toast(`${Hm.VISITORS.find(v => v.id === he.v.who).n} is waiting at the Homestead`, 3000), 1900); } saveMeta(); sfx.cleared(); if (!(e.n === WAVES && !run.endless)) banner('Wave held', `+${e.gold} gold. The wall is repaired a little`); }
     else if (e.e === 'won') endRun(true); else if (e.e === 'lost') endRun(false);
@@ -241,22 +292,27 @@ function flushEvents() {
 function shardsFor(r, won) { const held = won && !r.endless ? WAVES : r.wave - 1; return held * DIFFS[r.diff].shards + (won && !r.endless ? WIN_SHARDS[r.diff] : 0); }
 let paidWaves = 0;
 function endRun(won) {
-  const d = run.diff; aiming = false; $('aimTip').classList.remove('on');
+  const d = run.diff, RG = REGIONS.find(q => q.id === run.region) || REGIONS[0], ri = REGIONS.indexOf(RG); aiming = false; $('aimTip').classList.remove('on');
   // shards: endless runs already got paid for waves 1-10 when they were won
   const held = won ? WAVES : run.wave - 1; let sh = won ? shardsFor(run, true) : Math.max(0, held - (run.endless ? WAVES : 0)) * DIFFS[d].shards;
+  const starsBefore = M.starsIn(meta, RG.id), openBefore = REGIONS.map((_, i) => M.regionOpen(meta, i)), framesBefore = FRAMES.filter(f => M.frameOpen(meta, f)).length;
   meta.shards += sh; meta.best[d] = Math.max(meta.best[d] || 0, held);
-  if (run.endless) meta.endless[d] = Math.max(meta.endless[d] || 0, held);
-  if (won) meta.wins[d] = (meta.wins[d] || 0) + 1; saveMeta();
-  store.del(RUN_KEY);
+  if (run.endless) { meta.endless[d] = Math.max(meta.endless[d] || 0, held); M.best(meta, 'endless', held); }
+  if (won) { meta.wins[d] = (meta.wins[d] || 0) + 1; M.bump(meta, 'wins'); meta.rwins[RG.id] = meta.rwins[RG.id] || {}; meta.rwins[RG.id][d] = 1; if (d === 'legend') meta.lwins[RG.id] = Math.max(meta.lwins[RG.id] || 0, run.legend); if (run.hurtFree) M.bump(meta, 'cleanWins'); }
+  saveMeta(); store.del(RUN_KEY); trophyCheck();
+  const news = []; const sNow = M.starsIn(meta, RG.id); if (sNow > starsBefore) news.push(`${'★'.repeat(sNow)} in ${RG.n}`);
+  REGIONS.forEach((R0, i) => { if (!openBefore[i] && M.regionOpen(meta, i)) news.push(`${R0.n} is open on the Realm map`); });
+  if (FRAMES.filter(f => M.frameOpen(meta, f)).length > framesBefore) news.push('A new ballista frame is ready');
+  if (won && d === 'hard' && !M.legendBest(meta, RG.id)) news.push('Legend tiers are open here');
   won ? sfx.win() : sfx.lose();
   setTimeout(() => {
-    $('endH').textContent = won ? 'Victory' : 'The wall fell'; $('endP').textContent = won ? `Greenvale is safe on ${DIFFS[d].n}.` : run.endless ? `Your endless run ended on wave ${run.wave}.` : `The dead broke through on wave ${run.wave}.`;
-    $('endW').textContent = held; $('endK').textContent = run.kills; $('endS').textContent = sh ? `+${sh} rune shards for the Workshop` : '';
+    $('endH').textContent = won ? 'Victory' : 'The wall fell'; $('endP').textContent = won ? `${RG.n} is safe on ${d === 'legend' ? LEGEND[run.legend - 1].n : DIFFS[d].n}.` : run.endless ? `Your endless run ended on wave ${run.wave}.` : `The dead broke through on wave ${run.wave}.`;
+    $('endW').textContent = held; $('endK').textContent = run.kills; $('endS').innerHTML = [sh ? `+${sh} rune shards for the Workshop` : '', ...news].filter(Boolean).join('<br>');
     $('endlessB').style.display = won ? '' : 'none'; $('endO').classList.add('on');
   }, won ? 1200 : 900);
 }
 $('endlessB').onclick = () => { $('endO').classList.remove('on'); Gm.goEndless(run); refreshPhase(); drawPanel(); saveRun(); banner('Endless', 'How long can the wall hold?'); };
-$('againB').onclick = () => { $('endO').classList.remove('on'); store.del(RUN_KEY); startRun(Gm.newRun(run.diff, undefined, meta.up)); };
+$('againB').onclick = () => { $('endO').classList.remove('on'); store.del(RUN_KEY); startRun(Gm.newRun(run.diff, undefined, meta.up, { region: run.region, frame: run.frame, legend: run.legend })); };
 $('homeB').onclick = () => { $('endO').classList.remove('on'); if (run.phase === 'won') store.del(RUN_KEY); showHome(); };
 
 /* ---------------- Workshop and Book ---------------- */
@@ -293,7 +349,7 @@ $('setX').onclick = () => $('setO').classList.remove('on');
 let joy = null, padT = 0, lastPad = null, yardSave = 0, fullT = 0;
 const joyEl = $('joy');
 function joyEnd() { joy = null; joyEl.classList.remove('on'); }
-$('scene').addEventListener('pointerdown', (e) => { if (screen !== 'run' || run?.phase !== 'forge' || paused || e.target.closest('button,.card,#offer')) return; unlock(); const r = $('scene').getBoundingClientRect(); joy = { id: e.pointerId, x0: e.clientX, y0: e.clientY, vx: 0, vz: 0 }; joyEl.style.left = (e.clientX - r.left) + 'px'; joyEl.style.top = (e.clientY - r.top) + 'px'; joyEl.firstChild.style.transform = ''; joyEl.classList.add('on'); });
+$('scene').addEventListener('pointerdown', (e) => { if (!(screen === 'visit' || (screen === 'run' && run?.phase === 'forge')) || paused || e.target.closest('button,.card,#offer')) return; unlock(); const r = $('scene').getBoundingClientRect(); joy = { id: e.pointerId, x0: e.clientX, y0: e.clientY, vx: 0, vz: 0 }; joyEl.style.left = (e.clientX - r.left) + 'px'; joyEl.style.top = (e.clientY - r.top) + 'px'; joyEl.firstChild.style.transform = ''; joyEl.classList.add('on'); });
 addEventListener('pointermove', (e) => { if (!joy || e.pointerId !== joy.id) return; let dx = e.clientX - joy.x0, dy = e.clientY - joy.y0; const d = Math.hypot(dx, dy), m = 44; if (d > m) { dx *= m / d; dy *= m / d; } joyEl.firstChild.style.transform = `translate(${dx}px,${dy}px)`; const k = d < 6 ? 0 : Math.min(1, d / m); joy.vx = d ? dx / Math.min(d, m) * k : 0; joy.vz = d ? dy / Math.min(d, m) * k : 0; });
 addEventListener('pointerup', (e) => { if (joy && e.pointerId === joy.id) joyEnd(); });
 addEventListener('pointercancel', () => joyEnd());
@@ -317,39 +373,39 @@ setInterval(() => { if (yardSave && run && run.phase === 'forge') { yardSave = 0
 const H = () => meta.home; let lastHome = null, hsFor = null;
 const icon = (k) => `<i class="ii ii-${k}"></i>`;
 let invKey = '';
-function drawInv() { const h = H(), key = JSON.stringify(h.inv); $('inv').classList.toggle('on', world.smithPos().z > YARD.bounds.fenceZ - 4 || Object.values(h.inv).some(n => n > 0)); if (key === invKey) return; invKey = key; $('inv').innerHTML = Object.keys(Hm.ITEMS).map(k => `<span>${icon(k)}${h.inv[k]}</span>`).join(''); }
+function drawInv() { const h = H(), key = JSON.stringify(h.inv) + meta.coins; $('inv').classList.toggle('on', screen === 'visit' || world.smithPos().z > YARD.bounds.fenceZ - 4 || Object.values(h.inv).some(n => n > 0)); if (key === invKey) return; invKey = key; $('inv').innerHTML = `<span class="cn">${meta.coins}</span>` + Object.keys(Hm.ITEMS).map(k => `<span>${icon(k)}${h.inv[k]}</span>`).join(''); }
 function hsOpen(id, title, sub, rows) { hsFor = id; $('hsH').textContent = title; $('hsP').textContent = sub || ''; document.body.classList.add('hson'); $('hsL').innerHTML = rows.map((r, i) => `<button class="hi${r.dis ? ' dis' : ''}${r.done ? ' done' : ''}" data-i="${i}">${r.icon || ''}<span class="tx"><b>${r.n}</b><small>${r.txt || ''}</small></span>${r.price !== undefined ? `<span class="pr">${r.price}</span>` : ''}</button>`).join(''); $('hs').classList.add('on'); hsRows = rows; }
 let hsRows = []; function hsClose() { $('hs').classList.remove('on'); document.body.classList.remove('hson'); hsFor = null; }
 $('hsX').onclick = () => { hsClose(); };
 $('hsL').addEventListener('click', (e) => { const b = e.target.closest('.hi'); if (!b) return; const r = hsRows[+b.dataset.i]; if (r && r.go) { unlock(); r.go(); } });
-const spend = (n) => { if (!n) { sfx.no(); toast('Not enough gold'); return false; } run.gold -= n; sfx.coin(); hud(); saveMeta(); yardSave = 1; return true; };
+const spend = (n) => { if (!n) { sfx.no(); toast('Not enough coins'); return false; } meta.coins -= n; sfx.coin(); if (run && screen === 'run') hud(); saveMeta(); yardSave = 1; return true; };
 function seedSheet(i) {
   const h = H(); hsOpen('p' + i, 'Plant a seed', 'Crops grow while you hold the wall. Each harvest gives a seed back.', Object.entries(Hm.CROPS).map(([c, C]) => ({ icon: icon(c), n: C.n, txt: `${h.seeds[c]} seeds · ready in ${C.days} wave${C.days > 1 ? 's' : ''}, gives ${C.yield}`, dis: !h.seeds[c], go: () => { if (Hm.plant(h, i, c)) { sfx.place(); saveMeta(); hsClose(); hint('grow', 'Seeds grow while you fight. Come back after a wave to harvest.'); } else { sfx.no(); toast('No seeds: buy them at the Seeds stall'); } } })));
 }
 function seedsShop() {
   const h = H(), k = Hm.freeCarrots(h); if (k) { toast(`+${k} free carrot seeds`); saveMeta(); }
-  hsOpen('seeds', 'Seeds', `You have ${h.seeds.carrot} carrot, ${h.seeds.corn} corn and ${h.seeds.pumpkin} pumpkin seeds. Carrot seeds are free.`, ['corn', 'pumpkin'].map(c => ({ icon: icon(c), n: Hm.CROPS[c].n + ' seed', txt: `Ready in ${Hm.CROPS[c].days} waves, gives ${Hm.CROPS[c].yield}`, price: Hm.CROPS[c].seed, dis: Math.floor(run.gold) < Hm.CROPS[c].seed, go: () => { if (spend(Hm.buySeed(h, c, Math.floor(run.gold)))) seedsShop(); } })));
+  hsOpen('seeds', 'Seeds', `You have ${h.seeds.carrot} carrot, ${h.seeds.corn} corn and ${h.seeds.pumpkin} pumpkin seeds. Carrot seeds are free.`, ['corn', 'pumpkin'].map(c => ({ icon: icon(c), n: Hm.CROPS[c].n + ' seed', txt: `Ready in ${Hm.CROPS[c].days} waves, gives ${Hm.CROPS[c].yield}`, price: Hm.CROPS[c].seed, dis: meta.coins < Hm.CROPS[c].seed, go: () => { if (spend(Hm.buySeed(h, c, meta.coins))) seedsShop(); } })));
 }
 function decorShop() {
-  const h = H(); hsOpen('carpenter', 'Carpenter', `Charm ${Hm.charm(h)}: more visitors (up to ${Hm.maxVisitors(h)} at once) and ${Math.round((Hm.tipMult(h) - 1) * 100)}% bigger rewards.`, Hm.DECOR.map(d => ({ n: d.n, txt: `+${d.charm} charm`, price: h.decor[d.id] ? 'Built' : d.cost, done: !!h.decor[d.id], dis: !h.decor[d.id] && Math.floor(run.gold) < d.cost, go: () => { if (h.decor[d.id]) return; if (spend(Hm.buyDecor(h, d.id, Math.floor(run.gold)))) { sfx.merge(); banner(d.n, `+${d.charm} charm`); hsClose(); } } })));
+  const h = H(); hsOpen('carpenter', 'Carpenter', `Charm ${Hm.charm(h)}: more visitors (up to ${Hm.maxVisitors(h)} at once) and ${Math.round((Hm.tipMult(h) - 1) * 100)}% bigger rewards.`, Hm.DECOR.map(d => ({ n: d.n, txt: `+${d.charm} charm`, price: h.decor[d.id] ? 'Built' : d.cost, done: !!h.decor[d.id], dis: !h.decor[d.id] && meta.coins < d.cost, go: () => { if (h.decor[d.id]) return; if (spend(Hm.buyDecor(h, d.id, meta.coins))) { sfx.merge(); banner(d.n, `+${d.charm} charm`); hsClose(); } } })));
 }
 function penSheet() {
   const h = H(); const got = Hm.collectPen(h); if (got.wool || got.milk) { sfx.pick(); toast(`Collected ${got.wool ? got.wool + ' wool ' : ''}${got.milk ? got.milk + ' milk' : ''}`); saveMeta(); }
   const hungry = Object.keys(h.hungry).filter(a => h.hungry[a] && h.animals[a]);
-  hsOpen('pen', 'Animals', hungry.length ? 'Hungry: they need corn in your stock to give anything.' : 'Each wave every animal eats 1 corn from your stock and gives wool or milk.', Object.entries(Hm.ANIMALS).map(([a, A]) => ({ icon: icon(A.gives), n: A.n, txt: h.animals[a] ? `Gives ${Hm.ITEMS[A.gives].n.toLowerCase()} every wave` : `Gives ${Hm.ITEMS[A.gives].n.toLowerCase()}, eats corn`, price: h.animals[a] ? 'Home' : A.cost, done: !!h.animals[a], dis: !h.animals[a] && Math.floor(run.gold) < A.cost, go: () => { if (h.animals[a]) return; if (spend(Hm.buyAnimal(h, a, Math.floor(run.gold)))) { sfx.merge(); banner(A.n, 'joined your Homestead'); hsClose(); } } })));
+  hsOpen('pen', 'Animals', hungry.length ? 'Hungry: they need corn in your stock to give anything.' : 'Each wave every animal eats 1 corn from your stock and gives wool or milk.', Object.entries(Hm.ANIMALS).map(([a, A]) => ({ icon: icon(A.gives), n: A.n, txt: h.animals[a] ? `Gives ${Hm.ITEMS[A.gives].n.toLowerCase()} every wave` : `Gives ${Hm.ITEMS[A.gives].n.toLowerCase()}, eats corn`, price: h.animals[a] ? 'Home' : A.cost, done: !!h.animals[a], dis: !h.animals[a] && meta.coins < A.cost, go: () => { if (h.animals[a]) return; if (spend(Hm.buyAnimal(h, a, meta.coins))) { sfx.merge(); banner(A.n, 'joined your Homestead'); hsClose(); } } })));
 }
 function homeTick() {
   const id = world.homeAt(), h = H(); if (id === lastHome) return; const prev = lastHome; lastHome = id; if (prev && hsFor === prev) hsClose(); if (!id) return;
   hint('home', 'The Homestead: grow crops, keep animals, fish, and help visitors. It stays between runs.');
   if (id[0] === 'p' && id !== 'pen' && id !== 'pond') { const i = +id.slice(1), p = h.plots[i];
-    if (!p.open) { const c = Hm.PLOT_COST[i]; hsOpen(id, 'Open this plot', 'More plots, more crops.', [{ n: 'Clear the ground', txt: 'A new plot for planting', price: c, dis: Math.floor(run.gold) < c, go: () => { if (spend(Hm.openPlot(h, i, Math.floor(run.gold)))) { sfx.place(); hsClose(); } } }]); }
-    else if (Hm.ripe(p)) { const got = Hm.harvest(h, i); sfx.pick(); toast(`+${got.n} ${Hm.CROPS[got.c].n.toLowerCase()}${got.n > 1 ? 's' : ''}`); saveMeta(); }
+    if (!p.open) { const c = Hm.PLOT_COST[i]; hsOpen(id, 'Open this plot', 'More plots, more crops.', [{ n: 'Clear the ground', txt: 'A new plot for planting', price: c, dis: meta.coins < c, go: () => { if (spend(Hm.openPlot(h, i, meta.coins))) { sfx.place(); hsClose(); } } }]); }
+    else if (Hm.ripe(p)) { const got = Hm.harvest(h, i); M.bump(meta, 'harvests'); trophyCheck(); sfx.pick(); toast(`+${got.n} ${Hm.CROPS[got.c].n.toLowerCase()}${got.n > 1 ? 's' : ''}`); saveMeta(); }
     else if (!p.c) seedSheet(i); else toast(`${Hm.CROPS[p.c].n}: ready after ${Hm.CROPS[p.c].days - p.age} more wave${Hm.CROPS[p.c].days - p.age > 1 ? 's' : ''}`);
     return; }
   if (id === 'seeds') return seedsShop(); if (id === 'carpenter') return decorShop(); if (id === 'pen') return penSheet();
   if (id === 'pond') return openFishing(); if (id === 'inn') return openDice();
   if (id[0] === 'v') { const v = h.visitors[+id.slice(1)]; if (!v) return; const r = Hm.give(h, v.id);
-    if (r) { run.gold += r.gold; meta.shards += r.shards; saveMeta(); sfx.win(); banner('Thank you!', `+${r.gold} gold, +${r.shards} rune shard${r.shards > 1 ? 's' : ''}${r.seed ? ', and a ' + r.seed + ' seed' : ''}`); hud(); yardSave = 1; }
+    if (r) { meta.coins += r.gold; meta.shards += r.shards; saveMeta(); sfx.win(); banner('Thank you!', `+${r.gold} coins, +${r.shards} rune shard${r.shards > 1 ? 's' : ''}${r.seed ? ', and a ' + r.seed + ' seed' : ''}`); if (screen === 'run') hud(); trophyCheck(); yardSave = 1; }
     else { sfx.no(); toast('Not enough yet: ' + Object.entries(v.req).map(([k, n]) => `${n} ${Hm.ITEMS[k].n.toLowerCase()}`).join(' and ')); } }
 }
 const mgOpen = () => $('fishO').classList.contains('on') || $('diceO').classList.contains('on');
@@ -360,7 +416,7 @@ $('reel').onclick = () => { unlock(); const h = H(); if (!fish) return;
   if (fish.st === 'idle') { if (!h.casts) { $('fishMsg').textContent = 'No casts left today.'; return; } h.casts--; saveMeta(); fish = { st: 'wait', f: Hm.rollFish(h) }; $('reel').textContent = 'Reel in'; $('fishMsg').textContent = 'Wait for it...'; sfx.click();
     const wait = 1200 + Math.random() * 2600; fish.nib = setTimeout(() => { if (fish.st === 'wait') $('bob').className = 'nib'; }, wait * .5); fish.tm = setTimeout(() => { if (fish.st !== 'wait') return; fish.st = 'bite'; fish.at = performance.now(); $('bob').className = 'bite'; $('bang').classList.add('on'); sfx.ready(); fish.miss = setTimeout(() => { if (fish.st !== 'bite') return; endCast(false, 'It got away. Too slow!'); }, fish.f.win * 1000); }, wait); return; }
   if (fish.st === 'wait') { clearTimeout(fish.tm); clearTimeout(fish.nib); endCast(false, 'Too soon! The fish swam off.'); return; }
-  if (fish.st === 'bite') { clearTimeout(fish.miss); const res = Hm.catchFish(h, fish.f); saveMeta(); world.showFish(fish.f.id); sfx.merge(); endCast(true, `${fish.f.n}, ${res.size} cm${res.first ? '. New in your book!' : res.rec ? '. Your biggest yet!' : ''}`); } };
+  if (fish.st === 'bite') { clearTimeout(fish.miss); const res = Hm.catchFish(h, fish.f); M.bump(meta, 'fish'); trophyCheck(); saveMeta(); world.showFish(fish.f.id); sfx.merge(); endCast(true, `${fish.f.n}, ${res.size} cm${res.first ? '. New in your book!' : res.rec ? '. Your biggest yet!' : ''}`); } };
 function endCast(ok, msg) { const h = H(); fish = { st: 'idle' }; $('bob').className = ''; $('bang').classList.remove('on'); $('fishMsg').textContent = msg + (h.casts ? ` ${h.casts} cast${h.casts > 1 ? 's' : ''} left.` : ' No casts left today.'); $('reel').textContent = 'Cast'; if (!ok) sfx.no(); }
 $('fishX').onclick = () => { if (fish) { clearTimeout(fish.tm); clearTimeout(fish.nib); clearTimeout(fish.miss); } fish = null; $('fishO').classList.remove('on'); world.setRod(false); };
 /* tavern dice */
@@ -371,14 +427,14 @@ function drawDice() { const g = dg; for (const [id, v] of [['dMe', g ? g.me : 0]
   $('dBet').style.display = g ? 'none' : ''; $('dPlay').style.display = g && !g.over ? '' : 'none'; }
 function openDice() { const h = H(); if (!h.dice) { toast('The Innkeeper is tired. Come back after the next wave.'); return; } dg = null; joyEnd(); $('diceO').classList.add('on'); diceBets(); }
 function diceBets() { const h = H(); dg = null; drawDice(); $('dTurn').textContent = h.dice ? `Pick your bet. ${h.dice} game${h.dice > 1 ? 's' : ''} left today.` : 'No more games today.';
-  $('dBet').innerHTML = [5, 10, 20].map(w => `<button class="big2" data-w="${w}" ${Math.floor(run.gold) < w || !h.dice ? 'disabled style="opacity:.4"' : ''}>Bet ${w}</button>`).join(''); }
-$('dBet').addEventListener('click', (e) => { const b = e.target.closest('button[data-w]'); if (!b || b.disabled) return; unlock(); const w = +b.dataset.w, h = H(); if (Math.floor(run.gold) < w || !h.dice) return; run.gold -= w; h.dice--; saveMeta(); hud(); dg = Hm.newDice(w, diceFirst); diceFirst = diceFirst === 'me' ? 'ai' : 'me'; drawDice(); sfx.coin(); diceNext(); });
+  $('dBet').innerHTML = [5, 10, 20].map(w => `<button class="big2" data-w="${w}" ${meta.coins < w || !h.dice ? 'disabled style="opacity:.4"' : ''}>Bet ${w}</button>`).join(''); }
+$('dBet').addEventListener('click', (e) => { const b = e.target.closest('button[data-w]'); if (!b || b.disabled) return; unlock(); const w = +b.dataset.w, h = H(); if (meta.coins < w || !h.dice) return; meta.coins -= w; h.dice--; saveMeta(); dg = Hm.newDice(w, diceFirst); diceFirst = diceFirst === 'me' ? 'ai' : 'me'; drawDice(); sfx.coin(); diceNext(); });
 function diceNext() { const g = dg; drawDice(); if (g.over) return diceEnd(); if (g.who === 'me') { $('dTurn').textContent = g.turn ? `This turn: ${g.turn}. Roll again or hold?` : 'Your turn: roll!'; $('dHold').disabled = !g.turn; $('dHold').style.opacity = g.turn ? 1 : .45; $('dRoll').disabled = false; return; }
   $('dRoll').disabled = true; $('dHold').disabled = true; $('dTurn').textContent = g.turn ? `Innkeeper: ${g.turn} this turn...` : 'The Innkeeper rolls...';
   setTimeout(() => { if (dg !== g) return; if (g.turn && Hm.aiWantsHold(g)) { Hm.hold(g); $('dTurn').textContent = 'The Innkeeper holds.'; sfx.click(); setTimeout(() => dg === g && diceNext(), 700); return; } const d = Hm.diceRoll(g); showDie(d, d === 1); sfx.place(); if (d === 1) $('dTurn').textContent = 'The Innkeeper rolled a 1!'; setTimeout(() => dg === g && diceNext(), d === 1 ? 1000 : 650); }, 650); }
 $('dRoll').onclick = () => { const g = dg; if (!g || g.who !== 'me' || g.over) return; const d = Hm.diceRoll(g); showDie(d, d === 1); sfx.place(); if (d === 1) { $('dTurn').textContent = 'A 1! You lose this turn.'; sfx.no(); drawDice(); $('dRoll').disabled = true; setTimeout(() => dg === g && diceNext(), 1000); } else diceNext(); };
 $('dHold').onclick = () => { const g = dg; if (!g || g.who !== 'me' || !g.turn) return; Hm.hold(g); sfx.click(); diceNext(); };
-function diceEnd() { const g = dg, won = g.over === 'me'; if (won) { run.gold += g.wager * 2; sfx.win(); } else sfx.lose(); hud(); saveMeta(); yardSave = 1; $('dTurn').textContent = won ? `You win ${g.wager * 2} gold!` : `The Innkeeper wins your ${g.wager} gold.`; $('dPlay').style.display = 'none'; setTimeout(() => { if (dg === g && $('diceO').classList.contains('on')) diceBets(); }, 1600); }
+function diceEnd() { const g = dg, won = g.over === 'me'; if (won) { meta.coins += g.wager * 2; sfx.win(); M.bump(meta, 'diceWins'); trophyCheck(); } else sfx.lose(); saveMeta(); yardSave = 1; $('dTurn').textContent = won ? `You win ${g.wager * 2} coins!` : `The Innkeeper wins your ${g.wager} coins.`; $('dPlay').style.display = 'none'; setTimeout(() => { if (dg === g && $('diceO').classList.contains('on')) diceBets(); }, 1600); }
 $('diceX').onclick = () => { dg = null; $('diceO').classList.remove('on'); };
 
 /* ---------------- loop ---------------- */
@@ -391,7 +447,8 @@ function tick(dt) {
     else if (run.phase === 'forge') yardTick(dt);
     if (run.ev.length) flushEvents();
     world.sync(run, dt * (run.phase === 'fight' ? meta.speed : 1), draw);
-  } else if (world) world.sync(null, dt, draw);
+  } else if (screen === 'visit' && world) { if (!mgOpen()) { const v = joy || { vx: 0, vz: 0 }; world.moveSmith(v.vx, v.vz, dt); homeTick(dt); drawInv(); } world.sync(visitStub, dt, draw); }
+  else if (world) world.sync(null, dt, draw);
 }
 function frame(now) { const dt = Math.min(.05, (now - last) / 1000); last = now; tick(dt); requestAnimationFrame(frame); }
 
@@ -418,7 +475,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
   showHome(); $('load').classList.add('gone'); setTimeout(() => $('load').remove(), 600);
   if (!TEST) requestAnimationFrame(frame); else world.sync(null, .016);
   loadModels('assets/home.js', () => { }).then(H => world.addHome(H)).catch(e => console.warn('homestead models', e));
-  window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s, up) => startRun(Gm.newRun(d || 'normal', s, up || meta.up)), home: showHome, layout,
+  window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s, up, opt) => startRun(Gm.newRun(d || 'normal', s, up || meta.up, opt)), M, visit: () => $('visitB').onclick(), home: showHome, layout,
     YARD, Hm, walk(x, z) { world.setSmith(x, z); }, joy(vx, vz) { joy = vx || vz ? { id: -1, vx, vz } : null; },
     tick(sec, dt = 1 / 30, quick) { draw = !quick; for (let t = 0; t < sec; t += dt) tick(dt); draw = true; world.render(); },
     bot(skill = 1) { if (run.phase === 'forge') { forgeTurn(run, skill); flushEvents(); drawPanel(); refreshPhase(); } else if (run.phase === 'fight') { fightTurn(run, skill); } } };
