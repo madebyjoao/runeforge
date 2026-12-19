@@ -12,10 +12,10 @@ for (const [w, h, tag] of sizes) {
   await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/${tag}_home.png` });
   await p.evaluate(() => __rf.newRun('normal', 5)); await p.evaluate(() => __rf.tick(.3)); await p.waitForTimeout(200);
   await p.screenshot({ path: `${OUT}/${tag}_forge.png` });
-  await p.evaluate(() => { __rf.run.gold = 30; }); await p.click('.card[data-i="0"]'); await p.waitForTimeout(300);
+  await p.evaluate(() => { __rf.run.gold = 30; __rf.walk(-6.2, 9); __rf.tick(.2); }); await p.screenshot({ path: `${OUT}/${tag}_forge.png` }); await p.click('.card[data-i="0"]'); await p.waitForTimeout(300);
   // mid-drag with the stat preview
   { const a = await p.locator('.slot[data-i="0"] .part').boundingBox(), c = await p.locator('#grid .cell:nth-child(2)').boundingBox(); await p.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await p.mouse.down(); await p.mouse.move(a.x + 20, a.y - 20, { steps: 3 }); await p.mouse.move(c.x + c.width / 2, c.y + c.height / 2 + 36, { steps: 8 }); await p.waitForTimeout(150); await p.screenshot({ path: `${OUT}/${tag}_drag.png` }); await p.mouse.up(); await p.waitForTimeout(150); }
-  await p.click('#goB'); await p.evaluate(() => __rf.tick(14)); await p.waitForTimeout(150); await p.evaluate(() => __rf.tick(.1));
+  await p.evaluate(() => { document.getElementById('closeS').click(); }); await p.click('#go'); await p.evaluate(() => __rf.tick(14)); await p.waitForTimeout(150); await p.evaluate(() => __rf.tick(.1));
   await p.screenshot({ path: `${OUT}/${tag}_fight.png` });
   // late game look: bot plays to wave 10 quickly, then show the boss
   for (let i = 0; i < 3000; i++) { const s = await p.evaluate(() => { __rf.meta.speed = 1; __rf.bot(); __rf.tick(.5, 1 / 30, true); return __rf.run.wave + __rf.run.phase; }); if (s === '10fight' || s.includes('lost') || s.includes('won')) break; }

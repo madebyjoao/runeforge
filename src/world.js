@@ -1,8 +1,9 @@
 // Runeforge 3D: the wall, the ballista, the valley and the skeletons. Reads the run; never changes it.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import * as SU from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { ENEMIES, PATH, SPECIAL, PARTS } from './data.js';
+import { ENEMIES, PATH, SPECIAL, PARTS, YARD, YARD_RULES } from './data.js';
 import { front, ballistaPos } from './game.js';
 
 export async function loadModels(url, onProgress) {
@@ -10,7 +11,7 @@ export async function loadModels(url, onProgress) {
   let txt = '';
   if (rd) { const dec = new TextDecoder(); let got = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; got += value.length; txt += dec.decode(value, { stream: true }); onProgress(Math.min(.8, got / total * .8)); } }
   else txt = await res.text();
-  const d = JSON.parse(txt.slice(txt.indexOf('{'))), out = {}, ks = Object.keys(d), L = new GLTFLoader(); let n = 0;
+  const d = JSON.parse(txt.slice(txt.indexOf('{'))), out = {}, ks = Object.keys(d), L = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); let n = 0;
   for (const k of ks) { const bin = Uint8Array.from(atob(d[k]), c => c.charCodeAt(0)); out[k] = await L.parseAsync(bin.buffer, ''); onProgress(.8 + .2 * (++n / ks.length)); }
   return out;
 }
@@ -239,19 +240,139 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     if (boomRing.visible) { boomRing.userData.t += dt; const k = boomRing.userData.t / .6; boomRing.scale.setScalar(1 + k * SPECIAL.radius * 1.4); boomRing.material.opacity = 1 - k; if (k >= 1) boomRing.visible = false; }
     banners.forEach((b, i) => { const pa = b.geometry.attributes.position; for (let j = 0; j < pa.count; j++) { const y = pa.getY(j); pa.setZ(j, Math.sin(t * 2.4 + y * 2 + i) * .06 * (1 - y)); } pa.needsUpdate = true; });
     aimRing.material.opacity = .55 + Math.sin(t * 8) * .3;
+    if (r && view === 'yard') syncYard(r, dt);
     placeCam(); if (shake > 0) { shake = Math.max(0, shake - dt * 1.6); cam.position.x += rnd(shake * .5); cam.position.y += rnd(shake * .4); }
     if (draw) R.render(S, cam);
   }
   const camRun = { p: V(1.7, WH + 3.6, 6.6), l: V(-.2, 1.2, -16) };
+  const camP = new THREE.Vector3(), camL = new THREE.Vector3(), tP = new THREE.Vector3(), tL = new THREE.Vector3(); let camSnap = true, lastCamT = 0;
   function placeCam() {
     const portrait = host.clientWidth / host.clientHeight < 1;
-    if (view === 'home') { const a = Math.sin(t * .08) * .5; cam.position.set(Math.sin(a) * 15, 10 + (portrait ? 3 : 0), 16 + Math.cos(a) * 3); cam.lookAt(0, 2.5, -12); return; }
-    cam.position.copy(camRun.p); if (portrait) { cam.position.y += .6; cam.position.z += .8; cam.position.x *= .45; } cam.lookAt(camRun.l);
+    if (view === 'home') { const a = Math.sin(t * .08) * .5; tP.set(Math.sin(a) * 15, 10 + (portrait ? 3 : 0), 16 + Math.cos(a) * 3); tL.set(0, 2.5, -12); }
+    else if (view === 'yard') { const p = smith.position, w = host.clientWidth / host.clientHeight; const k = w < .9 ? 1.25 : w < 1.3 ? 1.1 : 1; tP.set(p.x * .7, 13.5 * k, p.z + 10.5 * k); tL.set(p.x * .7, 0, p.z - .4); }
+    else { tP.copy(camRun.p); if (portrait) { tP.y += .6; tP.z += .8; tP.x *= .45; } tL.copy(camRun.l); }
+    const dt = Math.min(.1, t - lastCamT); lastCamT = t; const k = camSnap ? 1 : 1 - Math.exp(-dt * (view === 'yard' ? 7 : 3.2)); camSnap = false;
+    camP.lerp(tP, k); camL.lerp(tL, k); cam.position.copy(camP); cam.lookAt(camL);
   }
   function resize() { const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return; R.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < .9 ? 62 : w / h < 1.3 ? 54 : 46; cam.updateProjectionMatrix(); }
   new ResizeObserver(resize).observe(host); resize();
   const ray = new THREE.Raycaster(), plane = new THREE.Plane(V(0, 1, 0), 0), hitP = new THREE.Vector3();
   function pick(cx, cy) { const rc = host.getBoundingClientRect(); ray.setFromCamera({ x: (cx - rc.left) / rc.width * 2 - 1, y: -(cy - rc.top) / rc.height * 2 + 1 }, cam); if (!ray.ray.intersectPlane(plane, hitP)) return null; return { x: Math.max(-PATH.half - 1, Math.min(PATH.half + 1, hitP.x)), z: Math.max(PATH.range, Math.min(PATH.wallZ, hitP.z)) }; }
   function setAim(on, p) { aiming = on; aimRing.visible = on && !!p; if (p) aimRing.position.set(p.x, .06, p.z); }
-  return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { view = v; }, render: () => R.render(S, cam), R };
+
+  /* ================= the castle yard ================= */
+  const yardG = new THREE.Group(); S.add(yardG);
+  const sandT = canvasTex(256, 256, (x, w, h) => { x.fillStyle = '#b89a6c'; x.fillRect(0, 0, w, h); const r = srand(11); for (let i = 0; i < 3000; i++) { x.fillStyle = r() < .5 ? 'rgba(140,110,70,.45)' : 'rgba(214,190,150,.45)'; x.fillRect(r() * w, r() * h, 2 + r() * 3, 2 + r() * 3); } }, 6);
+  const B = YARD.bounds, court = new THREE.Mesh(new THREE.PlaneGeometry(B.x1 - B.x0 + 1.2, B.z1 - B.z0 + 2), new THREE.MeshStandardMaterial({ map: sandT, roughness: 1 }));
+  court.rotation.x = -Math.PI / 2; court.position.set((B.x0 + B.x1) / 2, .025, (B.z0 + B.z1) / 2 + .4); court.receiveShadow = true; yardG.add(court);
+  // fence on three sides
+  const f0 = fit(G.Fence.scene.clone(), 1.1), fs = new THREE.Box3().setFromObject(f0).getSize(new THREE.Vector3()), fRot = fs.z > fs.x ? Math.PI / 2 : 0, fLen = Math.max(fs.x, fs.z) * .97;
+  const fence = (x, z, rot) => { const f = shadows(fit(G.Fence.scene.clone(), 1.1)); f.rotation.y = fRot + rot; f.position.set(x, 0, z); yardG.add(f); };
+  for (let z = B.z0 - .2 + fLen / 2; z < B.z1 + 1.2; z += fLen) { fence(B.x0 - .6, z, Math.PI / 2); fence(B.x1 + .6, z, Math.PI / 2); }
+  for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > 1.6) fence(x, B.z1 + 1.4, 0);
+  // stairs up to the ballista
+  const stairs = new THREE.Group(); for (let i = 0; i < 7; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(1.6, .46, .5), stoneM); st.position.set(0, .23 + i * .46, -i * .42); st.scale.y = 1; st.position.y = (i + .5) * .46; st.scale.set(1, 1, 1); stairs.add(st); const fill = new THREE.Mesh(new THREE.BoxGeometry(1.6, (i + 1) * .46, .42), stoneM); fill.position.set(0, (i + 1) * .23, -i * .42); stairs.add(fill); }
+  stairs.position.set(YARD.ladder.at[0] + .2, 0, 6.0); shadows(stairs); yardG.add(stairs);
+  // stations
+  const H = { Chest: 1.1, Market: 3.3, Mine: 3.4, Tent: 2.4, Smithy: 3.8, Mason: 3.8, Archery: 3.2, Church: 5.2, Tavern: 4.2 };
+  const station = {}, solids = [];
+  for (const [id, S0] of Object.entries(YARD)) {
+    if (id === 'bounds' || !S0.model) continue;
+    const g = shadows(fit(SU.clone(G[S0.model].scene), H[S0.model] || 3)); const sz = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3());
+    g.position.set(S0.at[0], 0, S0.at[1]); g.rotation.y = Math.atan2(S0.pad[0] - S0.at[0], S0.pad[1] - S0.at[1]); yardG.add(g);
+    station[id] = g; solids.push({ x: S0.at[0], z: S0.at[1], r: Math.max(.6, Math.min(sz.x, sz.z) * .45), id });
+  }
+  solids.push({ x: stairs.position.x, z: 5.3, r: 1.1, id: 'stairs' });
+  const yprop = (k, h, x, z, ry = 0) => { const o = shadows(fit(SU.clone(G[k].scene), h)); o.position.set(x, 0, z); o.rotation.y = ry; yardG.add(o); return o; };
+  yprop('Barrow', .9, 6.4, 7.2, 2.2); yprop('Barrel', .9, -9.2, 11.4); yprop('Barrel', .8, -9.4, 12.2, 1); yprop('Sack', .7, -9.3, 6.5); yprop('Rack', 1.3, -9.4, 16.2, Math.PI / 2);
+  yprop('Arrows', .7, -5.8, 20.6); yprop('Flag', 2.6, -9.6, 4.8); yprop('Flag', 2.6, 9.6, 4.8); yprop('Crate', .7, 4.2, 4.6, .3); yprop('Crate', .55, 4.6, 5.2, 1.1); const well = yprop('Well', 2.2, 0, 14.6); solids.push({ x: 0, z: 14.6, r: .9, id: 'well' });
+  // the ore pile at the mine and the parts table at the forge
+  const ingotGeo = new THREE.BoxGeometry(.42, .15, .22), ingotM = new THREE.MeshStandardMaterial({ color: 0x6d7682, metalness: .7, roughness: .45 }), ingotHot = new THREE.MeshStandardMaterial({ color: 0x8a6a4a, emissive: 0xff6a20, emissiveIntensity: .9 });
+  const pile = new THREE.Group(); pile.position.set(YARD.mine.pad[0] + 1.3, 0, YARD.mine.pad[1] + .6); yardG.add(pile);
+  const pileM = []; for (let i = 0; i < YARD_RULES.oreMax; i++) { const m = new THREE.Mesh(ingotGeo, ingotM); const lay = Math.floor(i / 6), k = i % 6; m.position.set((k % 3 - 1) * .46 + (lay % 2) * .1, .08 + lay * .16, (Math.floor(k / 3) - .5) * .26); m.rotation.y = lay % 2 ? .2 : -.1; m.castShadow = true; m.visible = false; pile.add(m); pileM.push(m); }
+  const table = new THREE.Group(); table.position.set(YARD.forge.pad[0] - .9, 0, YARD.forge.pad[1] + 1.4); yardG.add(table);
+  const tTop = new THREE.Mesh(new THREE.BoxGeometry(1.8, .1, .9), wood); tTop.position.y = .8; table.add(tTop); for (const sx of [-.8, .8]) for (const sz of [-.35, .35]) { const l = new THREE.Mesh(new THREE.BoxGeometry(.1, .8, .1), woodD); l.position.set(sx, .4, sz); table.add(l); } shadows(table);
+  const crateTpl = fit(SU.clone(G.Crate.scene), .42); shadows(crateTpl);
+  const tableM = []; for (let i = 0; i < YARD_RULES.table; i++) { const c = crateTpl.clone(); c.position.set(-.6 + i * .4, .85, 0); c.visible = false; table.add(c); tableM.push(c); }
+  const forgeL = new THREE.PointLight(0xff8a3a, 0, 6); forgeL.position.set(YARD.forge.at[0] + 1, 1.4, YARD.forge.at[1] + 1); yardG.add(forgeL);
+  // pads
+  const padT = canvasTex(128, 128, (x, w, h) => { x.fillStyle = 'rgba(30,26,22,.78)'; x.beginPath(); x.roundRect(6, 6, w - 12, h - 12, 22); x.fill(); x.strokeStyle = 'rgba(255,240,200,.85)'; x.lineWidth = 6; x.setLineDash([16, 12]); x.beginPath(); x.roundRect(10, 10, w - 20, h - 20, 18); x.stroke(); });
+  const pads = {};
+  for (const [id, S0] of Object.entries(YARD)) {
+    if (id === 'bounds') continue;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), new THREE.MeshBasicMaterial({ map: padT, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.position.set(S0.pad[0], .04, S0.pad[1]); yardG.add(m);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.9, 1.02, 40, 1, 0, .001), new THREE.MeshBasicMaterial({ color: 0xffd25a, side: THREE.DoubleSide, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.position.set(S0.pad[0], .05, S0.pad[1]); yardG.add(ring);
+    const lb = document.createElement('div'); lb.className = 'pl'; fxEl.appendChild(lb);
+    pads[id] = { m, ring, lb, prog: -1, txt: '' };
+  }
+  // the smith
+  const smith = new THREE.Group(); smith.position.set(0, 0, 7.2); yardG.add(smith);
+  const smithO = SU.clone(G.Smith.scene); const smithF = shadows(fit(smithO, 1.75), true, false); smith.add(smithF);
+  const sMx = new THREE.AnimationMixer(smithO); const sIdle = sMx.clipAction(clip('M', 'Idle_A')), sRun = sMx.clipAction(clip('M', 'Running_A')); sIdle.play(); sRun.play(); sRun.setEffectiveWeight(0);
+  let sYaw = Math.PI, sSpeed = 0; const stack = new THREE.Group(); smith.add(stack); stack.position.set(0, 1.15, .32);
+  const stackItems = []; let stackKey = '';
+  function setStack(carry) {
+    const key = carry.ore + '|' + carry.crates.length; if (key === stackKey) return; stackKey = key; stack.clear(); stackItems.length = 0;
+    let y = 0; for (let i = 0; i < carry.crates.length; i++) { const c = crateTpl.clone(); c.position.y = y; stack.add(c); stackItems.push(c); y += .42; }
+    for (let i = 0; i < carry.ore; i++) { const m = new THREE.Mesh(ingotGeo, ingotM); m.castShadow = true; m.position.y = y + .08; m.rotation.y = (i % 2) * .3; stack.add(m); stackItems.push(m); y += .16; }
+  }
+  // the smith walks; buildings, the well and the fence stop him
+  function moveSmith(vx, vz, dt) {
+    const sp = 6.2, mv = Math.hypot(vx, vz); sSpeed += ((mv > .05 ? 1 : 0) - sSpeed) * Math.min(1, dt * 10);
+    if (mv > .05) { let nx = smith.position.x + vx * sp * dt, nz = smith.position.z + vz * sp * dt;
+      for (const o of solids) { const dx = nx - o.x, dz = nz - o.z, d = Math.hypot(dx, dz), m = o.r + .45; if (d < m && d > 1e-4) { nx = o.x + dx / d * m; nz = o.z + dz / d * m; } }
+      smith.position.x = Math.max(B.x0, Math.min(B.x1, nx)); smith.position.z = Math.max(B.z0, Math.min(B.z1, nz));
+      const want = Math.atan2(vx, vz); let d = want - sYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); sYaw += d * Math.min(1, dt * 14); }
+    smith.rotation.y = sYaw; sRun.setEffectiveWeight(sSpeed); sIdle.setEffectiveWeight(1 - sSpeed); sMx.update(dt * (.6 + sSpeed * .7));
+    stackItems.forEach((m, i) => { m.position.z = -sSpeed * .02 * i * (1 + Math.sin(t * 9) * .3); m.position.x = Math.sin(t * 9 + i * .3) * sSpeed * .006 * i; });
+    return smith.position;
+  }
+  const atPad = () => { for (const [id, S0] of Object.entries(YARD)) { if (id === 'bounds') continue; if (Math.hypot(smith.position.x - S0.pad[0], smith.position.z - S0.pad[1]) < .95) return id; } return null; };
+  // coins and items fly between places
+  const flyers = [], coinGeo = new THREE.CylinderGeometry(.13, .13, .04, 12), coinM = new THREE.MeshStandardMaterial({ color: 0xffcf3a, metalness: .8, roughness: .3, emissive: 0x553300 });
+  function fly(kind, from, to, delay = 0) { const m = kind === 'coin' ? new THREE.Mesh(coinGeo, coinM) : kind === 'ore' ? new THREE.Mesh(ingotGeo, ingotM) : crateTpl.clone(); m.visible = false; yardG.add(m); flyers.push({ m, from: from.clone(), to, t: -delay, d: .35 }); }
+  function stepFly(dt) { for (let i = flyers.length - 1; i >= 0; i--) { const f = flyers[i]; f.t += dt; if (f.t < 0) continue; f.m.visible = true; const k = Math.min(1, f.t / f.d), to = typeof f.to === 'function' ? f.to() : f.to; f.m.position.lerpVectors(f.from, to, k); f.m.position.y += Math.sin(k * Math.PI) * 1.2; f.m.rotation.x += dt * 12; if (k >= 1) { yardG.remove(f.m); flyers.splice(i, 1); } } }
+  const smithTop = () => smith.position.clone().add(V(0, 1.6 + stackItems.length * .16, 0));
+  const padP = (id) => V(YARD[id].pad[0], .6, YARD[id].pad[1]);
+  function yardEvent(e, n = 1) {
+    const sp = smith.position.clone().add(V(0, 1.2, 0));
+    if (e === 'loot') for (let i = 0; i < Math.min(n, 4); i++) fly('coin', V(YARD.chest.at[0], 1, YARD.chest.at[1]), smithTop, i * .05);
+    else if (e === 'pay') fly('coin', sp, padP(n), 0);
+    else if (e === 'ore') fly('ore', V(pile.position.x, .4, pile.position.z), smithTop);
+    else if (e === 'feed') fly('ore', sp, V(YARD.forge.at[0] + 1, 1, YARD.forge.at[1] + 1));
+    else if (e === 'mason') { fly('ore', sp, V(YARD.mason.at[0] - 1, 1, YARD.mason.at[1])); }
+    else if (e === 'crate') fly('crate', V(table.position.x, 1, table.position.z), smithTop);
+    else if (e === 'deliver') fly('crate', sp, V(stairs.position.x, 3.4, 3.6));
+    else if (e === 'built') { const g = station[n]; if (g) { g.userData.pop = 0; } const p = padP(n); for (let q = 0; q < 16; q++) dust(p, 1, 0xd9c49a); flashT = 1; }
+    else if (e === 'forged') { for (let q = 0; q < 10; q++) puff(V(YARD.forge.at[0] + 1, 1.3, YARD.forge.at[1] + 1), V(rnd(3), 2 + Math.random() * 2, rnd(3)), .5, .25, .06, 0xffe0a0, 0xff6a10); }
+  }
+  function syncYard(r, dt) {
+    const Y = r.yard;
+    for (const [id, S0] of Object.entries(YARD)) {
+      if (id === 'bounds') continue; const P = pads[id], built = !!Y.built[id], g = station[id];
+      const show = built || !S0.needs || Y.built[S0.needs]; const action = built && id !== 'pack' && id !== 'fletch' && id !== 'altar' && id !== 'helper' && !S0.needs;
+      P.m.visible = show && (action || !built); P.ring.visible = P.m.visible;
+      if (g) { g.visible = built; if (built && g.userData.pop !== undefined) { g.userData.pop += dt; const k = Math.min(1, g.userData.pop / .5); g.scale.setScalar(.3 + .7 * (1 - Math.pow(1 - k, 3)) + Math.sin(k * Math.PI) * .12); if (k >= 1) { g.scale.setScalar(1); delete g.userData.pop; } } }
+      const prog = built ? 0 : (Y.paid[id] || 0) / S0.cost; if (Math.abs(prog - P.prog) > .001) { P.prog = prog; P.ring.geometry.dispose(); P.ring.geometry = new THREE.RingGeometry(.9, 1.02, 40, 1, Math.PI / 2, Math.max(.001, prog * Math.PI * 2)); }
+      let txt = '';
+      if (P.m.visible) {
+        if (!built) txt = `<b>${S0.n}</b><span class="c">${S0.cost - (Y.paid[id] || 0)}</span>`;
+        else if (id === 'chest') txt = Y.loot >= 1 ? `<b>Loot</b><span class="c">${Math.floor(Y.loot)}</span>` : '<b>Loot Chest</b>';
+        else if (id === 'mine') txt = `<b>Ore</b><span>${Y.ore}</span>`;
+        else if (id === 'forge') txt = `<b>Forge</b><span>${Y.table.length ? Y.table.length + ' ready' : Y.forgeOre + '/' + YARD_RULES.forgeOre + ' ore'}</span>`;
+        else if (id === 'mason') txt = `<b>Mason</b><span>${r.hurt > 0 ? 'Repair wall' : 'Wall is fine'}</span>`;
+        else if (id === 'ladder') txt = `<b>To the ballista</b><span>${Y.carry.crates.length ? 'Deliver parts' : 'Parts go here'}</span>`;
+        else if (id === 'market') txt = '<b>Merchant</b><span>Shop</span>';
+      }
+      if (txt !== P.txt) { P.txt = txt; P.lb.innerHTML = txt; P.lb.style.display = txt ? '' : 'none'; }
+      if (txt) { const near = Math.hypot(smith.position.x - S0.pad[0], smith.position.z - S0.pad[1]) < 5 || (id === 'chest' && Y.loot >= 1) || (id === 'forge' && Y.table.length); const [sx, sy, sz] = screen(V(S0.pad[0], 0, S0.pad[1] + .85)); P.lb.style.display = near && sz < 1 && sx > -60 && sx < host.clientWidth + 60 ? '' : 'none'; P.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,0)`; P.lb.classList.toggle('on', atPad() === id); }
+    }
+    pileM.forEach((m, i) => m.visible = i < Y.ore); tableM.forEach((m, i) => m.visible = i < Y.table.length);
+    const hot = Y.forgeOre > 0 || Y.table.length > 0; forgeL.intensity = Y.built.forge ? (hot ? 5 + Math.sin(t * 12) * 1.5 : 1.5) : 0;
+    if (Y.built.forge && Math.random() < dt * 6) puff(V(YARD.forge.at[0] + .4, 3.6, YARD.forge.at[1] + .2), V(rnd(.3), 1.3, rnd(.3)), 1.6, .5, 1.6, 0x77716a, 0x3a3834, false);
+    setStack(Y.carry); stepFly(dt);
+  }
+  function showYard(on) { yardG.visible = true; for (const P of Object.values(pads)) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
+  return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { if (v !== view) { view = v; if (v !== 'yard') showYard(false); } }, render: () => R.render(S, cam), R,
+    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
 }

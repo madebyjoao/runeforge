@@ -1,5 +1,5 @@
 // Runeforge: screens, the parts grid, the shop, input, saves, Workshop, Book, updates.
-import { VERSION, WAVES, ROM, SHAPES, PARTS, COMBOS, STATS, DIFFS, ENEMIES, MAXL, WORKSHOP, WIN_SHARDS } from './data.js';
+import { VERSION, WAVES, ROM, SHAPES, PARTS, COMBOS, STATS, DIFFS, ENEMIES, MAXL, WORKSHOP, WIN_SHARDS, YARD } from './data.js';
 import * as Gm from './game.js';
 import { forgeTurn, fightTurn, arrange } from './bot.js';
 import { loadModels, makeWorld } from './world.js';
@@ -20,7 +20,8 @@ let run = null, world = null, screen = 'load', paused = false, pendingReload = f
 $('wallIc').innerHTML = SICON.wall; $('pauseIc').innerHTML = SICON.pause; $('binIc').innerHTML = SICON.bin; $('goldIc').innerHTML = SICON.gold; $('ver').textContent = 'Version ' + VERSION;
 
 /* ---------------- screens ---------------- */
-function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); if (world) world.setView(s === 'run' ? 'run' : 'home'); layout(); }
+function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); setView(); layout(); }
+function setView() { const v = screen !== 'run' ? 'home' : run && run.phase === 'forge' ? 'yard' : 'run'; document.body.classList.toggle('yardv', v === 'yard'); if (world) world.setView(v); }
 function showHome() {
   if (pendingReload) { location.reload(); return; }
   setScreen('home'); hideShop(); closeOv(); if (world) world.clearMobs();
@@ -36,8 +37,8 @@ $('newB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !newArmed) { new
 $('contB').onclick = () => { unlock(); const r = Gm.load(store.get(RUN_KEY)); if (r) startRun(r); };
 let knownCombos = new Set();
 function startRun(r) {
-  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); setScreen('run'); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
-  if (run.wave === 1 && run.phase === 'forge') hint('buy', 'Buy parts in the shop. They go to your bench below the grid.');
+  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); world.setSmith(0, 7.2); setScreen('run'); world.snapCam(); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
+  if (run.wave === 1 && run.phase === 'forge') hint('walk', 'Hold and drag on the yard to walk. Visit the Merchant to buy parts.');
 }
 function saveRun() { if (run && run.phase === 'forge') store.set(RUN_KEY, Gm.save(run)); }
 function markSeen() { let ch = false; for (const p of [...run.grid, ...run.bench]) if (p && !meta.seen[p.t]) { meta.seen[p.t] = 1; ch = true; } if (ch) saveMeta(); }
@@ -46,7 +47,7 @@ function markSeen() { let ch = false; for (const p of [...run.grid, ...run.bench
 function refreshPhase() {
   const f = run.phase === 'forge';
   $('shot').style.display = f ? 'none' : ''; $('speed').style.display = f ? 'none' : '';
-  if (f) showShop(); else hideShop(); hud();
+  hideShop(); setView(); $('go').textContent = `Start wave ${run.wave}`; hud();
 }
 let lastWall = -1, lastGold = -1;
 function hud() {
@@ -73,21 +74,24 @@ $('scene').addEventListener('pointerup', (e) => { if (!aiming || e.target.closes
 /* ---------------- the shop ---------------- */
 const coin = `<svg viewBox="0 0 24 24">${SICON.gold}</svg>`;
 function showShop() {
-  $('offer').classList.add('on'); const full = run.bench.every(Boolean);
+  $('offer').classList.add('on'); document.body.classList.add('shopon'); const full = run.bench.every(Boolean);
   $('cards').innerHTML = run.shop.map((c, i) => { const d = PARTS[c.t], poor = !c.sold && c.price > run.gold;
     return `<button class="card${c.sold ? ' sold' : ''}${poor ? ' poor' : ''}" data-i="${i}"><span class="lvb">${ROM[c.l]}</span><span class="pv">${miniShape(c.t, PARTS[c.t].sh === 'O1' ? 22 : SHAPES[PARTS[c.t].sh].length > 2 ? 12 : 15)}</span><span class="cx"><b>${d.n}</b><small>${d.txt(Gm.partValue(c))}</small></span><span class="pr">${c.sold ? 'Bought' : coin + c.price}</span></button>`; }).join('');
   $('full').textContent = full ? 'Your bench is full. Place, merge or scrap a part to buy more.' : '';
   const rc = Gm.rerollCost(run); $('rerollB').innerHTML = `Reroll <small>${rc ? rc + ' gold' : 'free'}</small>`; $('rerollB').style.opacity = run.gold >= rc ? 1 : .5;
   $('goB').textContent = `Start wave ${run.wave}`;
 }
-function hideShop() { $('offer').classList.remove('on'); }
+function hideShop() { $('offer').classList.remove('on'); document.body.classList.remove('shopon'); }
+$('closeS').onclick = () => { hideShop(); shopClosedAt = 'market'; };
+let shopClosedAt = null;
 $('cards').addEventListener('click', (e) => {
   const b = e.target.closest('.card'); if (!b) return; unlock(); const res = Gm.buy(run, +b.dataset.i);
   if (res === 'ok') { const p = run.bench.find(q => q && q.id === run.nid - 1); flushEvents(); drawPanel(p && p.id); showShop(); saveRun(); markSeen(); hint('drag', 'Drag parts onto the grid. Double tap a part to turn it.'); }
   else { sfx.no(); toast(res === 'gold' ? 'Not enough gold' : res === 'full' ? 'Your bench is full' : 'Already bought'); }
 });
 $('rerollB').onclick = () => { unlock(); if (Gm.reroll(run)) { sfx.click(); showShop(); hud(); saveRun(); } else { sfx.no(); toast('Not enough gold'); } };
-$('goB').onclick = () => { unlock(); if (run.phase !== 'forge') return; Gm.startWave(run); hideShop(); flushEvents(); refreshPhase(); };
+const go = () => { unlock(); if (run.phase !== 'forge') return; Gm.startWave(run); hideShop(); flushEvents(); refreshPhase(); joyEnd(); };
+$('goB').onclick = go; $('go').onclick = go;
 function miniShape(t, cs) { const d = PARTS[t], sh = SHAPES[d.sh]; const w = Math.max(...sh.map(c => c[0])) + 1, h = Math.max(...sh.map(c => c[1])) + 1, g = 2;
   return `<svg width="${w * (cs + g)}" height="${h * (cs + g)}" viewBox="0 0 ${w * (cs + g)} ${h * (cs + g)}">${sh.map(([x, y]) => `<rect x="${x * (cs + g)}" y="${y * (cs + g)}" width="${cs}" height="${cs}" rx="3" fill="${d.bg}" stroke="rgba(255,232,180,.5)"/>`).join('')}<svg x="${(w * (cs + g) - cs * 1.6) / 2}" y="${(h * (cs + g) - cs * 1.6) / 2}" width="${cs * 1.6}" height="${cs * 1.6}" viewBox="0 0 100 100">${ICON[t]}</svg></svg>`; }
 
@@ -209,6 +213,12 @@ function flushEvents() {
     if (e.e === 'shot') sfx.shot(); else if (e.e === 'hit') { if (e.kind !== 'burn') sfx.hit(e.crit); } else if (e.e === 'miss' && !e.late) sfx.miss(); else if (e.e === 'kill') sfx.kill();
     else if (e.e === 'merge') { sfx.merge(); toast(`${PARTS[e.t].n} merged to level ${ROM[e.l]}`); }
     else if (e.e === 'buy') sfx.coin();
+    else if (e.e === 'built') { sfx.merge(); banner(YARD[e.id].n, YARD[e.id].txt || ''); world.yardEvent('built', e.id); drawStats(); }
+    else if (e.e === 'forged') { sfx.place(); world.yardEvent('forged'); toast(`Forged: ${PARTS[e.t].n}${e.l > 1 ? ' level ' + ROM[e.l] : ''}`); }
+    else if (e.e === 'deliver') { drawPanel(e.id); }
+    else if (e.e === 'repair') { hud(); }
+    else if (e.e === 'bank') toast(`${e.gold} gold from the Loot Chest was added`);
+    else if (e.e === 'helperGold') toast(`Your Apprentice brought in ${e.gold} gold`);
     else if (e.e === 'wave') { sfx.horn(); banner(`Wave ${e.n}`, e.n === WAVES ? 'The Grave Colossus is coming' : e.n === 5 ? 'A Bone Captain leads this one' : e.n === 4 ? 'Armoured warriors: Bodkin Heads cut through armour' : e.n > WAVES && e.n % 5 === 0 ? 'A Grave Colossus is coming' : ''); }
     else if (e.e === 'boom') sfx.boom();
     else if (e.e === 'cleared') { sfx.cleared(); if (!(e.n === WAVES && !run.endless)) banner('Wave held', `+${e.gold} gold. The wall is repaired a little`); }
@@ -266,6 +276,29 @@ $('sndT').onclick = togSnd; $('sndT2').onclick = togSnd; $('qT').onclick = togQ;
 $('setB').onclick = () => { $('setO').classList.add('on'); $('qNote').textContent = ''; drawToggles(); };
 $('setX').onclick = () => $('setO').classList.remove('on');
 
+/* ---------------- the castle yard ---------------- */
+let joy = null, padT = 0, lastPad = null, yardSave = 0, fullT = 0;
+const joyEl = $('joy');
+function joyEnd() { joy = null; joyEl.classList.remove('on'); }
+$('scene').addEventListener('pointerdown', (e) => { if (screen !== 'run' || run?.phase !== 'forge' || paused || e.target.closest('button,.card,#offer')) return; unlock(); const r = $('scene').getBoundingClientRect(); joy = { id: e.pointerId, x0: e.clientX, y0: e.clientY, vx: 0, vz: 0 }; joyEl.style.left = (e.clientX - r.left) + 'px'; joyEl.style.top = (e.clientY - r.top) + 'px'; joyEl.firstChild.style.transform = ''; joyEl.classList.add('on'); });
+addEventListener('pointermove', (e) => { if (!joy || e.pointerId !== joy.id) return; let dx = e.clientX - joy.x0, dy = e.clientY - joy.y0; const d = Math.hypot(dx, dy), m = 44; if (d > m) { dx *= m / d; dy *= m / d; } joyEl.firstChild.style.transform = `translate(${dx}px,${dy}px)`; const k = d < 6 ? 0 : Math.min(1, d / m); joy.vx = d ? dx / Math.min(d, m) * k : 0; joy.vz = d ? dy / Math.min(d, m) * k : 0; });
+addEventListener('pointerup', (e) => { if (joy && e.pointerId === joy.id) joyEnd(); });
+addEventListener('pointercancel', () => joyEnd());
+function yardTick(dt) {
+  const v = joy || { vx: 0, vz: 0 }; if (paused) return; world.moveSmith(v.vx, v.vz, dt);
+  const id = world.atPad(), Y = run.yard; if (id !== lastPad) { padT = .12; if (lastPad === 'market' && $('offer').classList.contains('on')) hideShop(); if (id !== 'market') shopClosedAt = null; lastPad = id; if (id === 'market' && shopClosedAt !== 'market') { showShop(); sfx.click(); hint('shop', 'Buy parts here. They go to your bench below the grid.'); } }
+  if (!id || id === 'market') return; padT -= dt; if (padT > 0) return; padT = .07;
+  let did = 0; const S0 = YARD[id];
+  if (!Y.built[id]) { if (Gm.canBuild(run, id)) { did = Gm.pay(run, id, Math.max(1, Math.round(S0.cost / 18))); if (did) { world.yardEvent('pay', id); sfx.coin(); } else if (run.gold < 1 && fullT <= 0) { toast('You need more gold'); fullT = 2; } } }
+  else if (id === 'chest') { did = Gm.collectLoot(run, Math.max(1, Math.ceil(Y.loot / 10))); if (did) { world.yardEvent('loot', did); sfx.coin(); } }
+  else if (id === 'mine') { did = Gm.takeOre(run, 1); if (did) { world.yardEvent('ore'); sfx.click(); } else if (Y.ore && fullT <= 0) { toast('Your arms are full'); fullT = 2; } hint('ore', 'Carry ore to the Forge for parts, or to the Mason to repair the wall'); }
+  else if (id === 'forge') { did = Gm.feedForge(run, 1); if (did) { world.yardEvent('feed'); sfx.click(); } else { did = Gm.takeCrates(run, 1); if (did) { world.yardEvent('crate'); sfx.pick(); hint('crate', 'Take the parts up the stairs to the ballista'); } } }
+  else if (id === 'mason') { did = Gm.feedMason(run, 1); if (did) { world.yardEvent('mason'); sfx.place(); } }
+  else if (id === 'ladder') { did = Gm.deliver(run, 1); if (did) { world.yardEvent('deliver'); sfx.pick(); } else if (Y.carry.crates.length && fullT <= 0) { toast('Your bench is full'); fullT = 2; } }
+  if (did) { hud(); yardSave = 1; }
+}
+setInterval(() => { if (yardSave && run && run.phase === 'forge') { yardSave = 0; saveRun(); } fullT -= 1; }, 1000);
+
 /* ---------------- loop ---------------- */
 let last = performance.now(), draw = true;
 function tick(dt) {
@@ -273,7 +306,8 @@ function tick(dt) {
     if (run.phase === 'fight') { const sp = meta.speed, n = Math.ceil(dt * sp / (1 / 60)), h = dt * sp / n; for (let i = 0; i < n && run.phase === 'fight'; i++) Gm.step(run, h);
       flushEvents(); hud(); if (run.phase === 'forge') { refreshPhase(); drawPanel(); saveRun(); if (pendingReload) location.reload(); }
       if (run.special >= 1 && !meta.hints.shot) hint('shot', 'Runeshot is ready: tap it, then tap the path'); }
-    else if (run.ev.length) flushEvents();
+    else if (run.phase === 'forge') yardTick(dt);
+    if (run.ev.length) flushEvents();
     world.sync(run, dt * (run.phase === 'fight' ? meta.speed : 1), draw);
   } else if (world) world.sync(null, dt, draw);
 }
@@ -302,6 +336,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
   showHome(); $('load').classList.add('gone'); setTimeout(() => $('load').remove(), 600);
   if (!TEST) requestAnimationFrame(frame); else world.sync(null, .016);
   window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s, up) => startRun(Gm.newRun(d || 'normal', s, up || meta.up)), home: showHome, layout,
+    walk(x, z) { world.setSmith(x, z); }, joy(vx, vz) { joy = vx || vz ? { id: -1, vx, vz } : null; },
     tick(sec, dt = 1 / 30, quick) { draw = !quick; for (let t = 0; t < sec; t += dt) tick(dt); draw = true; world.render(); },
     bot(skill = 1) { if (run.phase === 'forge') { forgeTurn(run, skill); flushEvents(); drawPanel(); refreshPhase(); } else if (run.phase === 'fight') { fightTurn(run, skill); } } };
 })();

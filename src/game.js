@@ -1,5 +1,5 @@
 // Runeforge rules: parts grid, stats, combos, shop, waves, combat. No rendering, so it runs in node for the balance sim.
-import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, COMBOS, BASE, ENEMIES, waveList, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, START, GOLD, SHOP, PRICE, PRICE_L } from './data.js';
+import { COLS, ROWS, BENCH, WAVES, MAXL, MULT, SHAPES, PARTS, COMBOS, BASE, ENEMIES, waveList, HP_GROW, DIFFS, PATH, BOLT_SPEED, SPECIAL, REPAIR, START, GOLD, SHOP, PRICE, PRICE_L, YARD, YARD_RULES } from './data.js';
 
 export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -7,21 +7,21 @@ export function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79
 export function newRun(diff = 'normal', seed = (Math.random() * 1e9) | 0, up = {}) {
   const D = DIFFS[diff];
   const r = { v: 2, diff, seed, wave: 1, phase: 'forge', hurt: 0, nid: 1, grid: [], bench: Array(BENCH + (up.bench || 0)).fill(null), shop: null, rr: SHOP.reroll, freeR: !!up.haggle, freeUsed: false,
-    gold: GOLD.start + 4 * (up.chest || 0), kills: 0, special: 0, endless: false, cols: COLS + (up.wide ? 1 : 0), rows: ROWS + (up.tall ? 1 : 0), wallBase: D.wall + 5 * (up.stone || 0) };
+    gold: GOLD.start + 4 * (up.chest || 0), yard: newYard(), kills: 0, special: 0, endless: false, cols: COLS + (up.wide ? 1 : 0), rows: ROWS + (up.tall ? 1 : 0), wallBase: D.wall + 5 * (up.stone || 0) };
   for (const [t, l, x, y] of START) r.grid.push({ id: r.nid++, t, l, x, y, r: 0 });
   if (up.runeS) r.bench[0] = { id: r.nid++, t: 'rune', l: 1, r: 0 };
   init(r); makeShop(r); return r;
 }
 // runtime fields that are never saved
 function init(r) { r.R = rng(r.seed + r.wave * 7919); r.foes = []; r.bolts = []; r.queue = []; r.ev = []; r.cool = .5; r.blast = null; r.wall = 0; calc(r); }
-const SAVED = ['v', 'diff', 'seed', 'wave', 'phase', 'hurt', 'nid', 'grid', 'bench', 'shop', 'rr', 'freeR', 'freeUsed', 'gold', 'kills', 'special', 'endless', 'cols', 'rows', 'wallBase'];
+const SAVED = ['v', 'diff', 'seed', 'wave', 'phase', 'hurt', 'nid', 'grid', 'bench', 'shop', 'rr', 'freeR', 'freeUsed', 'gold', 'yard', 'kills', 'special', 'endless', 'cols', 'rows', 'wallBase'];
 export function save(r) { const o = {}; for (const k of SAVED) o[k] = r[k]; if (o.phase === 'fight') o.phase = 'forge'; return JSON.stringify(o); }
 export function load(s) {
   try {
     const r = JSON.parse(s); if (!r || !DIFFS[r.diff]) return null;
     if (r.v === 1) { Object.assign(r, { v: 2, gold: 8, shop: null, rr: SHOP.reroll, freeR: false, freeUsed: false, endless: false, cols: COLS, rows: ROWS, wallBase: DIFFS[r.diff].wall }); delete r.offer; delete r.spark; }
     if (r.v !== 2) return null;
-    r.hurt = +r.hurt || 0; r.gold = +r.gold || 0;
+    r.hurt = +r.hurt || 0; r.gold = +r.gold || 0; r.yard = { ...newYard(), ...(r.yard || {}) }; r.yard.carry = { ore: 0, crates: [], ...(r.yard.carry || {}) };
     const fix = p => p && PARTS[p.t] ? (p.r = p.r || 0, p) : null;
     r.grid = (r.grid || []).map(fix).filter(Boolean); r.bench = (r.bench || []).map(fix); while (r.bench.length < BENCH) r.bench.push(null);
     init(r); if (r.phase === 'forge' && !r.shop) makeShop(r); return r;
@@ -77,6 +77,7 @@ export function calc(r) {
   if (combos.includes('bulwark')) st.wall += 8;
   if (combos.includes('wildfire')) st.burn *= 1.5;
   if (combos.includes('shatter')) st.shatter = .2;
+  const B = (r.yard && r.yard.built) || {}; st.dmg *= 1 + (B.fletch ? .1 : 0) + (B.fletch2 ? .1 : 0); if (B.altar) st.spec += 30;
   st.acc = Math.min(100, st.acc); st.crit = Math.min(100, st.crit); st.bolts = Math.min(7, st.bolts); st.slow = Math.min(60, st.slow);
   st.dmg = Math.round(st.dmg);
   r.stats = st; r.boost = boost; r.links = links; r.combos = combos;
@@ -112,7 +113,8 @@ export function reroll(r) { const c = rerollCost(r); if (r.gold < c) return fals
 
 /* ---------- waves ---------- */
 export function startWave(r) {
-  if (r.phase !== 'forge') return; r.phase = 'fight'; r.t = 0; r.foes = []; r.bolts = []; r.R = rng(r.seed + r.wave * 7919);
+  if (r.phase !== 'forge') return; if (r.yard.loot >= 1) { const g = Math.floor(r.yard.loot); r.gold += g; r.yard.loot -= g; r.ev.push({ e: 'bank', gold: g }); }
+  r.phase = 'fight'; r.t = 0; r.foes = []; r.bolts = []; r.R = rng(r.seed + r.wave * 7919);
   const q = []; for (const [type, n, gap, t0] of waveList(r.wave)) for (let i = 0; i < n; i++) q.push({ at: t0 + i * gap, type });
   q.sort((a, b) => a.at - b.at); r.queue = q; r.ev.push({ e: 'wave', n: r.wave });
 }
@@ -128,7 +130,7 @@ export function damage(r, f, dmg, crit, kind) {
   if (kind !== 'burn') { const ar = Math.max(0, ENEMIES[f.type].ar - r.stats.pierce); dmg = Math.max(dmg * .25, dmg - ar); }
   if (f.slowT > 0 && r.stats.shatter) dmg *= 1 + r.stats.shatter;
   f.hp -= dmg; r.ev.push({ e: 'hit', id: f.id, dmg, crit, kind });
-  if (f.hp <= 0) { f.state = 'dead'; f.dead = 0; r.kills++; const g = ENEMIES[f.type].gold; r.gold += g; r.ev.push({ e: 'kill', id: f.id, type: f.type, gold: g }); }
+  if (f.hp <= 0) { f.state = 'dead'; f.dead = 0; r.kills++; const g = ENEMIES[f.type].gold; r.yard.loot += g; r.ev.push({ e: 'kill', id: f.id, type: f.type, gold: g }); }
 }
 function onHit(r, f) { const s = r.stats; if (s.burn > 0) { f.burn = s.burn; f.bt = 3; } if (s.slow > 0) { f.slow = s.slow / 100; f.slowT = 2; } }
 export const ballistaPos = { x: 0, y: 4.3, z: 1.3 };
@@ -179,7 +181,7 @@ export function fireSpecial(r, x, z) {
   r.ev.push({ e: 'special', x, z, fl: r.blast.fl }); return true;
 }
 function endWave(r) {
-  const bonus = GOLD.wave + r.wave; r.gold += bonus; r.ev.push({ e: 'cleared', n: r.wave, gold: bonus });
+  const bonus = GOLD.wave + r.wave; r.yard.loot += bonus; r.ev.push({ e: 'cleared', n: r.wave, gold: bonus });
   if (r.wave === WAVES && !r.endless) { r.phase = 'won'; r.ev.push({ e: 'won' }); return; }
   nextWave(r);
 }
@@ -187,6 +189,8 @@ function nextWave(r) {
   r.wave++; r.phase = 'forge'; r.foes = []; r.bolts = []; r.rr = SHOP.reroll; r.freeUsed = false;
   r.hurt = Math.max(0, r.hurt - REPAIR - r.stats.wall / 2); r.wall = r.wallMax - r.hurt;
   r.R = rng(r.seed + r.wave * 7919 + 13); makeShop(r);
+  const Y = r.yard; Y.ore = Math.min(YARD_RULES.oreMax, Y.ore + YARD_RULES.oreBase + Math.floor(r.wave / 2) + (Y.built.mine2 ? 3 : 0));
+  if (Y.built.helper) helperWork(r);
 }
 export function goEndless(r) { if (r.phase !== 'won') return false; r.endless = true; nextWave(r); return true; }
 // the densest spot near the wall, for the bot and for a hint
@@ -194,4 +198,44 @@ export function bestBlast(r) {
   let best = null, bs = 0;
   for (const f of front(r, 12)) { let s = 0; for (const g of front(r, 30)) if (Math.hypot(g.x - f.x, g.z - f.z) <= SPECIAL.radius) s += g.hp; s *= 1 + (f.z + 50) / 50; if (s > bs) { bs = s; best = f; } }
   return best;
+}
+
+/* ---------- the castle yard ---------- */
+export function newYard() { return { loot: 0, ore: YARD_RULES.oreBase, carry: { ore: 0, crates: [] }, forgeOre: 0, table: [], built: { chest: 1, ladder: 1, market: 1, mine: 1 }, paid: {} }; }
+export const capOf = (r) => r.yard.built.pack ? YARD_RULES.capBig : YARD_RULES.cap;
+export const carried = (r) => r.yard.carry.ore + r.yard.carry.crates.length;
+export const canBuild = (r, id) => { const S = YARD[id]; return S && !r.yard.built[id] && (!S.needs || r.yard.built[S.needs]); };
+export function collectLoot(r, n = 1e9) { const Y = r.yard, k = Math.min(n, Math.floor(Y.loot)); if (k <= 0) return 0; Y.loot -= k; r.gold += k; return k; }
+export function takeOre(r, n = 1e9) { const Y = r.yard, k = Math.min(n, Y.ore, capOf(r) - carried(r)); if (k <= 0) return 0; Y.ore -= k; Y.carry.ore += k; return k; }
+function forgeCook(r) {
+  const Y = r.yard; let made = 0;
+  while (Y.forgeOre >= YARD_RULES.forgeOre && Y.table.length < YARD_RULES.table) {
+    Y.forgeOre -= YARD_RULES.forgeOre; const l = Y.built.forge2 && r.R() < .3 ? 2 : 1;
+    const p = { id: r.nid++, t: randPart(r), l, r: 0 }; Y.table.push(p); made++; r.ev.push({ e: 'forged', id: p.id, t: p.t, l });
+  }
+  return made;
+}
+export function feedForge(r, n = 1e9) {
+  const Y = r.yard; if (!Y.built.forge) return 0;
+  const room = (YARD_RULES.table - Y.table.length) * YARD_RULES.forgeOre - Y.forgeOre; const k = Math.min(n, Y.carry.ore, Math.max(0, room)); if (k <= 0) return 0;
+  Y.carry.ore -= k; Y.forgeOre += k; forgeCook(r); return k;
+}
+export function takeCrates(r, n = 1e9) { const Y = r.yard; let k = 0; while (k < n && Y.table.length && carried(r) < capOf(r)) { Y.carry.crates.push(Y.table.shift()); k++; } return k; }
+export function feedMason(r, n = 1e9) {
+  const Y = r.yard; if (!Y.built.mason) return 0; const need = Math.ceil((r.hurt || 0) / YARD_RULES.masonWall); const k = Math.min(n, Y.carry.ore, need); if (k <= 0) return 0;
+  Y.carry.ore -= k; r.hurt = Math.max(0, r.hurt - k * YARD_RULES.masonWall); r.wall = r.wallMax - r.hurt; r.ev.push({ e: 'repair', n: k * YARD_RULES.masonWall }); return k;
+}
+export function deliver(r, n = 1e9) {
+  const Y = r.yard; let k = 0;
+  while (k < n && Y.carry.crates.length) { const s = r.bench.findIndex(b => !b); if (s < 0) break; const p = Y.carry.crates.shift(); r.bench[s] = p; k++; r.ev.push({ e: 'deliver', id: p.id, t: p.t, slot: s }); }
+  return k;
+}
+export function pay(r, id, n = 1e9) {
+  if (!canBuild(r, id)) return 0; const Y = r.yard, cost = YARD[id].cost, paid = Y.paid[id] || 0; const k = Math.min(n, Math.floor(r.gold), cost - paid); if (k <= 0) return 0;
+  r.gold -= k; Y.paid[id] = paid + k; if (Y.paid[id] >= cost) { Y.built[id] = 1; delete Y.paid[id]; r.ev.push({ e: 'built', id }); calc(r); } return k;
+}
+// the Apprentice brings in the loot and feeds the forge from the ore cart
+export function helperWork(r) {
+  const Y = r.yard; const g = collectLoot(r); if (g) r.ev.push({ e: 'helperGold', gold: g });
+  if (Y.built.forge) { const room = Math.max(0, (YARD_RULES.table - Y.table.length) * YARD_RULES.forgeOre - Y.forgeOre), k = Math.min(Y.ore, room); Y.ore -= k; Y.forgeOre += k; forgeCook(r); }
 }

@@ -1,6 +1,7 @@
 // A simple player for the balance sim and the browser play test. skill 0..1: how well it builds and shops.
 import { PARTS, COMBOS } from './data.js';
-import { fits, place, merge, scrap, canMerge, occ, cellsOf, shapeOf, startWave, fireSpecial, bestBlast, calc, buy, reroll, rerollCost, sellOf } from './game.js';
+import { fits, place, merge, scrap, canMerge, occ, cellsOf, shapeOf, startWave, fireSpecial, bestBlast, calc, buy, reroll, rerollCost, sellOf, collectLoot, takeOre, feedForge, takeCrates, feedMason, deliver, pay, canBuild, carried } from './game.js';
+import { YARD } from './data.js';
 
 const PRI = { limbs: 9, great: 10, rack: 9, windlass: 8, gears: 6, rune: 7, banner: 6, scope: 5, tips: 4, stock: 4, coil: 3, brace: 3, bodkin: 5, ember: 6, frost: 5 };
 function value(r, t) {
@@ -45,7 +46,18 @@ function shop(r, skill) {
     break;
   }
 }
-export function forgeTurn(r, skill = 1) { arrange(r, skill); shop(r, skill); arrange(r, skill); startWave(r); }
+const BUILD = ['forge', 'mason', 'pack', 'fletch', 'mine2', 'altar', 'forge2', 'helper', 'fletch2'];
+// the yard: no walking time in the sim, so do every job
+export function yardTurn(r, skill = 1) {
+  collectLoot(r);
+  for (const id of BUILD) { if (!canBuild(r, id)) continue; if (id === 'mason' && r.wall > r.wallMax * .8 && r.wave < 5) continue; if (r.gold >= YARD[id].cost + (skill < .5 ? 0 : 3)) pay(r, id); break; }
+  for (let i = 0; i < 20; i++) {
+    takeOre(r); if (r.wall < r.wallMax * .75) feedMason(r); feedForge(r); takeCrates(r); deliver(r); arrange(r, skill);
+    if (!r.yard.ore && !r.yard.table.length) break;
+    if (carried(r) && !r.yard.carry.crates.length && !r.yard.built.forge && !r.yard.built.mason) break;
+  }
+}
+export function forgeTurn(r, skill = 1) { yardTurn(r, skill); arrange(r, skill); shop(r, skill); arrange(r, skill); startWave(r); }
 export function fightTurn(r, skill = 1) {
   if (r.special >= 1 && !r.blast) { const f = bestBlast(r); if (f && f.z > -32 + (1 - skill) * 20) fireSpecial(r, f.x, f.z + f.sp * .5); }
 }

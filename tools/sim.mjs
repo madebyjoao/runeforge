@@ -9,8 +9,8 @@ for (const d of Object.keys(DIFFS)) {
   for (let i = 0; i < RUNS; i++) {
     const r = newRun(d, 1000 + i * 77, UP); let guard = 0, g0 = r.gold, earned = 0;
     while (r.phase !== 'won' && r.phase !== 'lost' && guard++ < 400000) {
-      if (r.phase === 'forge') { forgeTurn(r, SKILL); g0 = r.gold; continue; }
-      fightTurn(r, SKILL); step(r, DT); r.ev.length = 0; time += DT; if (r.gold > g0) { earned += r.gold - g0; g0 = r.gold; }
+      if (r.phase === 'forge') { forgeTurn(r, SKILL); g0 = r.gold + r.yard.loot; continue; }
+      fightTurn(r, SKILL); step(r, DT); r.ev.length = 0; time += DT; const gg = r.gold + r.yard.loot; if (gg > g0) { earned += gg - g0; } g0 = gg;
     }
     for (const c of r.combos) combos[c] = (combos[c] || 0) + 1; gold += r.gold; tot += earned;
     if (r.phase === 'won') { wins++; wallLeft += r.wall / r.wallMax; } else lostAt[r.wave] = (lostAt[r.wave] || 0) + 1;

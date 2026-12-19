@@ -9,6 +9,7 @@ const ok = (c, m) => console.log((c ? 'ok  ' : 'FAIL') + ' ' + m);
 await p.click('#newB'); await p.waitForTimeout(200);
 ok(await p.evaluate(() => __rf.run && __rf.run.phase === 'forge' && __rf.run.shop.length === 4), 'new run starts in the forge with a shop');
 await p.evaluate(() => { __rf.run.gold = 60; });
+await p.evaluate(() => { __rf.walk(-6.2, 9); __rf.tick(.2); });
 const g0 = await p.evaluate(() => __rf.run.gold); await p.click('.card[data-i="1"]'); await p.waitForTimeout(150);
 ok(await p.evaluate(g => __rf.run.shop[1].sold && __rf.run.gold === g - __rf.run.shop[1].price && __rf.run.bench.filter(Boolean).length === 1, g0), 'buying a card pays gold and puts it on the bench');
 const s0 = await p.evaluate(() => JSON.stringify(__rf.run.shop)); await p.click('#rerollB'); await p.waitForTimeout(100);
@@ -35,7 +36,7 @@ ok(await p.evaluate(() => __rf.run.combos.includes('clock') && __rf.meta.found.c
 const nb = await p.evaluate(() => __rf.run.bench.filter(Boolean).length), gb = await p.evaluate(() => __rf.run.gold);
 if (nb) { const i = await p.evaluate(() => __rf.run.bench.findIndex(Boolean)); await drag(`.slot[data-i="${i}"] .part`, '#bin'); ok(await p.evaluate(([n, g]) => __rf.run.bench.filter(Boolean).length === n - 1 && __rf.run.gold > g, [nb, gb]), 'dropping on the bin sells the part'); }
 // start the wave
-await p.click('#goB'); await p.evaluate(() => __rf.tick(8));
+await p.evaluate(() => { document.getElementById('closeS').click(); }); await p.click('#go'); await p.evaluate(() => __rf.tick(8));
 ok(await p.evaluate(() => __rf.run.phase === 'fight' && __rf.run.foes.length > 0 && __rf.run.kills >= 0), 'wave runs with skeletons');
 // Runeshot: charge it, tap the button, tap the path
 await p.evaluate(() => { __rf.run.special = 1; }); await p.evaluate(() => __rf.tick(.05)); await p.click('#shot');

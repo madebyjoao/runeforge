@@ -1,5 +1,5 @@
 // Runeforge: every number the game uses lives here.
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const COLS = 6, ROWS = 4, BENCH = 5, WAVES = 10, MAXL = 5;
 export const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
 // level multipliers for a part's effect
@@ -78,7 +78,7 @@ export function waveList(w) {
   out.push(['captain', 1 + Math.floor((w - 9) / 2), 7, 8]); if (w % 5 === 0) out.push(['golem', 1 + Math.floor((w - 10) / 10), 12, 4]);
   return out;
 }
-export const HP_GROW = 1.10;   // enemy health per wave
+export const HP_GROW = 1.115;   // enemy health per wave
 export const DIFFS = {
   easy:   { n: 'Easy',   hp: .85, wall: 40, up: .08, shards: 1 },
   normal: { n: 'Normal', hp: 1.25, wall: 30, up: 0,   shards: 2 },
@@ -105,3 +105,23 @@ export const WORKSHOP = [
   { id: 'tall',   n: 'Taller Frame', max: 1, cost: [50],         txt: 'The grid gets a 5th row' },
 ];
 export const WIN_SHARDS = { easy: 5, normal: 10, hard: 15 };
+
+// The castle yard behind the wall (x across, z away from the wall). Played between waves; no timers.
+// pad: where you stand. cost: gold to build (0 = there from the start). needs: built first.
+export const YARD = {
+  bounds: { x0: -10, x1: 10, z0: 4.2, z1: 21 },
+  chest:   { n: 'Loot Chest',  pad: [-2.6, 5.2],  model: 'Chest',     at: [-2.6, 4.2],  cost: 0 },
+  ladder:  { n: 'Ballista',    pad: [2.6, 5.2],   model: null,        at: [2.6, 3.4],   cost: 0, txt: 'Bring forged parts here' },
+  market:  { n: 'Merchant',    pad: [-6.2, 9],    model: 'Market',    at: [-8.2, 9],    cost: 0, txt: 'The shop' },
+  mine:    { n: 'Ore Cart',    pad: [6.2, 9],     model: 'Mine',      at: [8.2, 9],     cost: 0, txt: 'Ore after every wave' },
+  pack:    { n: 'Big Backpack', pad: [0, 10],     model: 'Tent',      at: [0, 8.6],     cost: 6,  txt: 'Carry 20 instead of 10' },
+  forge:   { n: 'Forge',       pad: [-5.4, 13.6], model: 'Smithy',    at: [-8, 14],     cost: 10, txt: '3 ore make a part' },
+  mason:   { n: 'Mason',       pad: [5.4, 13.6],  model: 'Mason',     at: [8, 14],      cost: 10, txt: '1 ore repairs 3 wall' },
+  fletch:  { n: 'Fletcher',    pad: [-5.2, 18.4], model: 'Archery',   at: [-7.8, 19],   cost: 16, txt: '+10% damage' },
+  altar:   { n: 'Rune Altar',  pad: [5.2, 18.4],  model: 'Church',    at: [7.8, 19],    cost: 20, txt: 'Runeshot charges 30% faster' },
+  helper:  { n: 'Apprentice',  pad: [0, 18.6],    model: 'Tavern',    at: [0, 20.6],    cost: 25, txt: 'Brings in loot and feeds the forge' },
+  mine2:   { n: 'Deeper Mine', pad: [8.4, 11.6],  model: null,        cost: 14, needs: 'mine', txt: '+3 ore every wave' },
+  forge2:  { n: 'Master Smith', pad: [-3.4, 15.2], model: null,       cost: 22, needs: 'forge', txt: 'Forged parts can be level II' },
+  fletch2: { n: 'Steel Fletching', pad: [-3.2, 19.8], model: null,    cost: 30, needs: 'fletch', txt: '+10% more damage' },
+};
+export const YARD_RULES = { cap: 10, capBig: 20, forgeOre: 3, masonWall: 3, table: 4, oreBase: 4, oreMax: 30 };
