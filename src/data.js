@@ -1,5 +1,5 @@
 // Runeforge: every number the game uses lives here.
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 export const COLS = 6, ROWS = 4, BENCH = 5, WAVES = 10, MAXL = 5;
 export const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
 // level multipliers for a part's effect
@@ -111,7 +111,7 @@ export const WIN_SHARDS = { easy: 5, normal: 10, hard: 15 };
 export const YARD = {
   bounds: { x0: -10, x1: 10, z0: 4.2, z1: 21 },
   chest:   { n: 'Loot Chest',  pad: [-2.6, 5.2],  model: 'Chest',     at: [-2.6, 4.2],  cost: 0 },
-  ladder:  { n: 'Ballista',    pad: [2.6, 5.2],   model: null,        at: [2.6, 3.4],   cost: 0, txt: 'Bring forged parts here' },
+  ladder:  { n: 'Ballista',    pad: [2.8, 7.1],   model: null,        at: [2.8, 3.4],   cost: 0, txt: 'Bring forged parts here' },
   market:  { n: 'Merchant',    pad: [-6.2, 9],    model: 'Market',    at: [-8.2, 9],    cost: 0, txt: 'The shop' },
   mine:    { n: 'Ore Cart',    pad: [6.2, 9],     model: 'Mine',      at: [8.2, 9],     cost: 0, txt: 'Ore after every wave' },
   pack:    { n: 'Big Backpack', pad: [0, 10],     model: 'Tent',      at: [0, 8.6],     cost: 6,  txt: 'Carry 20 instead of 10' },

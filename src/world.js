@@ -272,7 +272,7 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   for (let x = B.x0 - .6 + fLen / 2; x < B.x1 + .6; x += fLen) if (Math.abs(x) > 1.6) fence(x, B.z1 + 1.4, 0);
   // stairs up to the ballista
   const stairs = new THREE.Group(); for (let i = 0; i < 7; i++) { const st = new THREE.Mesh(new THREE.BoxGeometry(1.6, .46, .5), stoneM); st.position.set(0, .23 + i * .46, -i * .42); st.scale.y = 1; st.position.y = (i + .5) * .46; st.scale.set(1, 1, 1); stairs.add(st); const fill = new THREE.Mesh(new THREE.BoxGeometry(1.6, (i + 1) * .46, .42), stoneM); fill.position.set(0, (i + 1) * .23, -i * .42); stairs.add(fill); }
-  stairs.position.set(YARD.ladder.at[0] + .2, 0, 6.0); shadows(stairs); yardG.add(stairs);
+  stairs.position.set(YARD.ladder.at[0], 0, 6.0); shadows(stairs); yardG.add(stairs);
   // stations
   const H = { Chest: 1.1, Market: 3.3, Mine: 3.4, Tent: 2.4, Smithy: 3.8, Mason: 3.8, Archery: 3.2, Church: 5.2, Tavern: 4.2 };
   const station = {}, solids = [];
@@ -280,9 +280,10 @@ export function makeWorld(cv, host, fxEl, G, opt) {
     if (id === 'bounds' || !S0.model) continue;
     const g = shadows(fit(SU.clone(G[S0.model].scene), H[S0.model] || 3)); const sz = new THREE.Box3().setFromObject(g).getSize(new THREE.Vector3());
     g.position.set(S0.at[0], 0, S0.at[1]); g.rotation.y = Math.atan2(S0.pad[0] - S0.at[0], S0.pad[1] - S0.at[1]); yardG.add(g);
+    g.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.transparent = true; } });
     station[id] = g; solids.push({ x: S0.at[0], z: S0.at[1], r: Math.max(.6, Math.min(sz.x, sz.z) * .45), id });
   }
-  solids.push({ x: stairs.position.x, z: 5.3, r: 1.1, id: 'stairs' });
+  solids.push({ x: stairs.position.x, z: 4.6, r: .9, id: 'stairs' }, { x: stairs.position.x, z: 5.5, r: .8, id: 'stairs2' });
   const yprop = (k, h, x, z, ry = 0) => { const o = shadows(fit(SU.clone(G[k].scene), h)); o.position.set(x, 0, z); o.rotation.y = ry; yardG.add(o); return o; };
   yprop('Barrow', .9, 6.4, 7.2, 2.2); yprop('Barrel', .9, -9.2, 11.4); yprop('Barrel', .8, -9.4, 12.2, 1); yprop('Sack', .7, -9.3, 6.5); yprop('Rack', 1.3, -9.4, 16.2, Math.PI / 2);
   yprop('Arrows', .7, -5.8, 20.6); yprop('Flag', 2.6, -9.6, 4.8); yprop('Flag', 2.6, 9.6, 4.8); yprop('Crate', .7, 4.2, 4.6, .3); yprop('Crate', .55, 4.6, 5.2, 1.1); const well = yprop('Well', 2.2, 0, 14.6); solids.push({ x: 0, z: 14.6, r: .9, id: 'well' });
@@ -309,6 +310,12 @@ export function makeWorld(cv, host, fxEl, G, opt) {
   const smith = new THREE.Group(); smith.position.set(0, 0, 7.2); yardG.add(smith);
   const smithO = SU.clone(G.Smith.scene); const smithF = shadows(fit(smithO, 1.75), true, false); smith.add(smithF);
   const sMx = new THREE.AnimationMixer(smithO); const sIdle = sMx.clipAction(clip('M', 'Idle_A')), sRun = sMx.clipAction(clip('M', 'Running_A')); sIdle.play(); sRun.play(); sRun.setEffectiveWeight(0);
+  // the goal arrow: points where the things you carry should go
+  const arShape = new THREE.Shape(); arShape.moveTo(0, .95); arShape.lineTo(.42, .45); arShape.lineTo(.16, .45); arShape.lineTo(.16, 0); arShape.lineTo(-.16, 0); arShape.lineTo(-.16, .45); arShape.lineTo(-.42, .45); arShape.closePath();
+  const goalA = new THREE.Mesh(new THREE.ShapeGeometry(arShape), new THREE.MeshBasicMaterial({ color: 0xffd25a, transparent: true, opacity: .9, depthWrite: false, depthTest: false })); goalA.renderOrder = 10; goalA.rotation.x = -Math.PI / 2; const goalG = new THREE.Group(); goalG.add(goalA); goalA.position.z = 0; goalG.visible = false; yardG.add(goalG);
+  let goalId = null;
+  function goalOf(r) { const Y = r.yard; if (Y.carry.crates.length) return 'ladder'; if (Y.carry.ore) { if (r.hurt > 0 && Y.built.mason && !(Y.built.forge && Y.table.length < YARD_RULES.table && r.hurt < 6)) return 'mason'; if (Y.built.forge && Y.table.length < YARD_RULES.table) return 'forge'; if (!Y.built.forge) return 'forge'; if (Y.built.mason) return 'mason'; } if (Y.table.length && carried(r) < 1) return 'forge'; return null; }
+  const carried = (r) => r.yard.carry.ore + r.yard.carry.crates.length;
   let sYaw = Math.PI, sSpeed = 0; const stack = new THREE.Group(); smith.add(stack); stack.position.set(0, 1.15, .32);
   const stackItems = []; let stackKey = '';
   function setStack(carry) {
@@ -365,14 +372,21 @@ export function makeWorld(cv, host, fxEl, G, opt) {
         else if (id === 'market') txt = '<b>Merchant</b><span>Shop</span>';
       }
       if (txt !== P.txt) { P.txt = txt; P.lb.innerHTML = txt; P.lb.style.display = txt ? '' : 'none'; }
-      if (txt) { const near = Math.hypot(smith.position.x - S0.pad[0], smith.position.z - S0.pad[1]) < 5 || (id === 'chest' && Y.loot >= 1) || (id === 'forge' && Y.table.length); const [sx, sy, sz] = screen(V(S0.pad[0], 0, S0.pad[1] + .85)); P.lb.style.display = near && sz < 1 && sx > -60 && sx < host.clientWidth + 60 ? '' : 'none'; P.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,0)`; P.lb.classList.toggle('on', atPad() === id); }
+      if (txt) { const near = id === goalId || (!goalId || atPad() === id) && (Math.hypot(smith.position.x - S0.pad[0], smith.position.z - S0.pad[1]) < 5 || (id === 'chest' && Y.loot >= 1) || (id === 'forge' && Y.table.length > 0)); const up = id === goalId && atPad() !== id; const [sx, sy, sz] = screen(V(S0.pad[0], 0, S0.pad[1] + (up ? -.9 : .85))); P.lb.style.display = near && sz < 1 && sx > -60 && sx < host.clientWidth + 60 ? '' : 'none'; P.lb.style.transform = `translate(${sx}px,${sy}px) translate(-50%,${up ? '-100%' : '0'})`; P.lb.classList.toggle('on', atPad() === id); P.lb.classList.toggle('goal', id === goalId); }
     }
     pileM.forEach((m, i) => m.visible = i < Y.ore); tableM.forEach((m, i) => m.visible = i < Y.table.length);
     const hot = Y.forgeOre > 0 || Y.table.length > 0; forgeL.intensity = Y.built.forge ? (hot ? 5 + Math.sin(t * 12) * 1.5 : 1.5) : 0;
     if (Y.built.forge && Math.random() < dt * 6) puff(V(YARD.forge.at[0] + .4, 3.6, YARD.forge.at[1] + .2), V(rnd(.3), 1.3, rnd(.3)), 1.6, .5, 1.6, 0x77716a, 0x3a3834, false);
     setStack(Y.carry); stepFly(dt);
+    goalId = goalOf(r); const here = atPad();
+    if (goalId && here !== goalId) { const gp = YARD[goalId].pad, dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz); const k = Math.min(2.3, d * .5);
+      goalG.visible = true; goalG.position.set(smith.position.x + dx / d * k, .1, smith.position.z + dz / d * k); goalG.rotation.y = Math.atan2(dx, dz) + Math.PI; goalA.material.opacity = .65 + Math.sin(t * 7) * .3; goalG.scale.setScalar(1.8 + Math.sin(t * 7) * .1); }
+    else goalG.visible = false;
+    // buildings between the camera and the smith fade out
+    for (const [id, g] of Object.entries(station)) { const want = YARD[id].at[1] - smith.position.z > 6.5 ? .28 : 1; g.traverse(m => { if (m.isMesh && Math.abs(m.material.opacity - want) > .01) { m.material.opacity += (want - m.material.opacity) * Math.min(1, dt * 6); m.material.depthWrite = m.material.opacity > .9; } }); }
   }
   function showYard(on) { yardG.visible = true; for (const P of Object.values(pads)) if (!on) P.lb.style.display = 'none'; if (!on) Object.values(pads).forEach(P => { P.txt = '\u0000'; }); }
   return { applyParts, onEvent, sync, clearMobs, pick, setAim, setView(v) { if (v !== view) { view = v; if (v !== 'yard') showYard(false); } }, render: () => R.render(S, cam), R,
-    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
+    moveSmith, atPad, yardEvent, syncYard, smithPos: () => smith.position, goal: () => goalId,
+    reach(id, from) { if (from) smith.position.set(from[0], 0, from[1]); const gp = YARD[id].pad; for (let i = 0; i < 400; i++) { if (atPad() === id) return true; const dx = gp[0] - smith.position.x, dz = gp[1] - smith.position.z, d = Math.hypot(dx, dz) || 1; moveSmith(dx / d, dz / d, 1 / 30); } return atPad() === id; }, setSmith(x, z) { smith.position.set(x, 0, z); }, snapCam() { camSnap = true; } };
 }

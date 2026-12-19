@@ -292,7 +292,7 @@ function yardTick(dt) {
   if (!Y.built[id]) { if (Gm.canBuild(run, id)) { did = Gm.pay(run, id, Math.max(1, Math.round(S0.cost / 18))); if (did) { world.yardEvent('pay', id); sfx.coin(); } else if (run.gold < 1 && fullT <= 0) { toast('You need more gold'); fullT = 2; } } }
   else if (id === 'chest') { did = Gm.collectLoot(run, Math.max(1, Math.ceil(Y.loot / 10))); if (did) { world.yardEvent('loot', did); sfx.coin(); } }
   else if (id === 'mine') { did = Gm.takeOre(run, 1); if (did) { world.yardEvent('ore'); sfx.click(); } else if (Y.ore && fullT <= 0) { toast('Your arms are full'); fullT = 2; } hint('ore', 'Carry ore to the Forge for parts, or to the Mason to repair the wall'); }
-  else if (id === 'forge') { did = Gm.feedForge(run, 1); if (did) { world.yardEvent('feed'); sfx.click(); } else { did = Gm.takeCrates(run, 1); if (did) { world.yardEvent('crate'); sfx.pick(); hint('crate', 'Take the parts up the stairs to the ballista'); } } }
+  else if (id === 'forge') { did = Gm.feedForge(run, 1); if (did) { world.yardEvent('feed'); sfx.click(); } else { did = Gm.takeCrates(run, 1); if (did) { world.yardEvent('crate'); sfx.pick(); hint('crate', 'Follow the gold arrow: take the parts up the stairs to the ballista'); } } }
   else if (id === 'mason') { did = Gm.feedMason(run, 1); if (did) { world.yardEvent('mason'); sfx.place(); } }
   else if (id === 'ladder') { did = Gm.deliver(run, 1); if (did) { world.yardEvent('deliver'); sfx.pick(); } else if (Y.carry.crates.length && fullT <= 0) { toast('Your bench is full'); fullT = 2; } }
   if (did) { hud(); yardSave = 1; }
@@ -336,7 +336,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
   showHome(); $('load').classList.add('gone'); setTimeout(() => $('load').remove(), 600);
   if (!TEST) requestAnimationFrame(frame); else world.sync(null, .016);
   window.__rf = { get run() { return run; }, meta, world, Gm, newRun: (d, s, up) => startRun(Gm.newRun(d || 'normal', s, up || meta.up)), home: showHome, layout,
-    walk(x, z) { world.setSmith(x, z); }, joy(vx, vz) { joy = vx || vz ? { id: -1, vx, vz } : null; },
+    YARD, walk(x, z) { world.setSmith(x, z); }, joy(vx, vz) { joy = vx || vz ? { id: -1, vx, vz } : null; },
     tick(sec, dt = 1 / 30, quick) { draw = !quick; for (let t = 0; t < sec; t += dt) tick(dt); draw = true; world.render(); },
     bot(skill = 1) { if (run.phase === 'forge') { forgeTurn(run, skill); flushEvents(); drawPanel(); refreshPhase(); } else if (run.phase === 'fight') { fightTurn(run, skill); } } };
 })();
