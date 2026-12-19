@@ -1,5 +1,5 @@
 // Runeforge: every number the game uses lives here.
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 export const COLS = 6, ROWS = 4, BENCH = 5, WAVES = 10, MAXL = 5;
 export const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
 // level multipliers for a part's effect

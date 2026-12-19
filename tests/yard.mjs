@@ -19,7 +19,7 @@ for (const [w, h, tag] of sizes) {
   ok(await p.evaluate(x => __rf.world.smithPos().x < x - 1, z0), 'joystick walks the smith');
   // standing on the merchant opens the shop
   await p.evaluate(() => { __rf.walk(-6.2, 9); __rf.tick(.2); }); ok(await p.evaluate(() => document.getElementById('offer').classList.contains('on')), 'the Merchant opens the shop');
-  await p.screenshot({ path: `${OUT}/${tag}_merchant.png` }); await p.click('#closeS');
+  await p.waitForTimeout(600); await p.evaluate(() => __rf.tick(.05)); await p.screenshot({ path: `${OUT}/${tag}_merchant.png` }); await p.click('#closeS');
   // build the forge with gold, carry ore, forge, deliver
   await p.evaluate(() => { __rf.run.gold = 40; __rf.walk(-5.4, 13.6); __rf.tick(1.5); });
   ok(await p.evaluate(() => !!__rf.run.yard.built.forge && __rf.run.gold === 30), 'standing on the pad builds the Forge for 10 gold');

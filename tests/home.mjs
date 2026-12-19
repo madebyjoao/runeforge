@@ -15,7 +15,9 @@ for (const [w, h, tag] of sizes) {
   await p.evaluate(() => { __rf.world.reach('p0', [0, 24]); __rf.tick(.2); }); ok(await p.isVisible('#hs'), 'an empty plot opens the seed list');
   await p.click('#hsL .hi[data-i="0"]'); ok(await p.evaluate(() => __rf.meta.home.plots[0].c === 'carrot'), 'plant a carrot');
   // decor and animals
-  await p.evaluate(() => { __rf.world.reach('carpenter', [0, 24]); __rf.tick(.2); }); await p.click('#hsL .hi[data-i="8"]'); ok(await p.evaluate(() => !!__rf.meta.home.decor.gazebo && __rf.run.gold === 160), 'buy the gazebo at the Carpenter');
+  await p.evaluate(() => { __rf.world.reach('carpenter', [0, 24]); __rf.tick(.2); }); await p.click('#hsX'); await p.evaluate(() => __rf.tick(.5));
+  ok(!(await p.isVisible('#hs')), 'Close on a Homestead sheet stays closed while you stand there');
+  await p.evaluate(() => { __rf.walk(0, 26); __rf.tick(.2); __rf.world.reach('carpenter'); __rf.tick(.2); }); await p.click('#hsL .hi[data-i="8"]'); ok(await p.evaluate(() => !!__rf.meta.home.decor.gazebo && __rf.run.gold === 160), 'buy the gazebo at the Carpenter');
   await p.evaluate(() => { __rf.world.reach('pen', [0, 27]); __rf.tick(.2); }); await p.click('#hsL .hi[data-i="1"]'); ok(await p.evaluate(() => !!__rf.meta.home.animals.cow), 'buy a cow');
   await p.evaluate(() => { __rf.walk(1, 31); __rf.tick(1.2); }); await p.screenshot({ path: `${OUT}/${tag}_home.png` });
   // fishing: cast and reel in at the bite

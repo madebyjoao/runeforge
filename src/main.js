@@ -22,11 +22,21 @@ let run = null, world = null, screen = 'load', paused = false, pendingReload = f
 $('wallIc').innerHTML = SICON.wall; $('pauseIc').innerHTML = SICON.pause; $('binIc').innerHTML = SICON.bin; $('goldIc').innerHTML = SICON.gold; $('ver').textContent = 'Version ' + VERSION;
 
 /* ---------------- screens ---------------- */
+let panelOn = false, panelAuto = false;
+function setPanel(on, auto = false) {
+  if (on === panelOn && !(on && !auto && panelAuto)) return; panelOn = on; panelAuto = on && auto; document.body.classList.toggle('panelon', on);
+  if (on) { layout(); requestAnimationFrame(panelVars); } else panelVars(); hideTip();
+}
+function panelVars() { const land = innerWidth > innerHeight, P = $('panel'), r = document.documentElement.style; r.setProperty('--pb', panelOn && !land ? P.offsetHeight + 'px' : '0px'); r.setProperty('--pr', panelOn && land ? P.offsetWidth + 'px' : '0px'); }
+function drawPartsBadge() { if (!run) return; const n = run.bench.filter(Boolean).length, e = $('partsN'); e.textContent = n; e.classList.toggle('on', n > 0); }
+$('partsB').onclick = () => { unlock(); sfx.click(); setPanel(true); };
+$('panelX').onclick = () => { sfx.click(); setPanel(false); };
+addEventListener('resize', () => requestAnimationFrame(panelVars));
 function setScreen(s) { screen = s; document.body.classList.toggle('run', s === 'run'); document.body.classList.toggle('home', s === 'home'); setView(); layout(); }
 function setView() { const v = screen !== 'run' ? 'home' : run && run.phase === 'forge' ? 'yard' : 'run'; document.body.classList.toggle('yardv', v === 'yard'); if (world) world.setView(v); }
 function showHome() {
   if (pendingReload) { location.reload(); return; }
-  setScreen('home'); hideShop(); closeOv(); if (world) world.clearMobs();
+  setPanel(false); setScreen('home'); hideShop(); closeOv(); if (world) world.clearMobs();
   const saved = store.get(RUN_KEY); const r = saved && Gm.load(saved);
   $('contB').disabled = !r; $('contB').style.opacity = r ? 1 : .45; $('contS').textContent = r ? `${DIFFS[r.diff].n}, wave ${r.wave}${r.endless ? ' (endless)' : ''}` : 'No run saved';
   $('wsS').textContent = meta.shards + ' shards'; const nf = Object.keys(meta.found).length; $('bookS').textContent = `${nf}/${COMBOS.length} combos`;
@@ -39,7 +49,7 @@ $('newB').onclick = () => { unlock(); if (store.get(RUN_KEY) && !newArmed) { new
 $('contB').onclick = () => { unlock(); const r = Gm.load(store.get(RUN_KEY)); if (r) startRun(r); };
 let knownCombos = new Set();
 function startRun(r) {
-  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); world.setSmith(0, 7.2); setScreen('run'); world.snapCam(); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
+  run = r; paused = false; world.clearMobs(); knownCombos = new Set(run.combos); world.setSmith(0, 7.2); setPanel(false); setScreen('run'); world.snapCam(); world.applyParts(run); drawPanel(); refreshPhase(); saveRun(); markSeen();
   if (run.wave === 1 && run.phase === 'forge') hint('walk', 'Hold and drag on the yard to walk. Visit the Merchant to buy parts.');
 }
 function saveRun() { if (run && run.phase === 'forge') store.set(RUN_KEY, Gm.save(run)); }
@@ -92,7 +102,7 @@ $('cards').addEventListener('click', (e) => {
   else { sfx.no(); toast(res === 'gold' ? 'Not enough gold' : res === 'full' ? 'Your bench is full' : 'Already bought'); }
 });
 $('rerollB').onclick = () => { unlock(); if (Gm.reroll(run)) { sfx.click(); showShop(); hud(); saveRun(); } else { sfx.no(); toast('Not enough gold'); } };
-const go = () => { unlock(); if (run.phase !== 'forge') return; hsClose(); $('fishX').onclick(); $('diceX').onclick(); Gm.startWave(run); hideShop(); flushEvents(); refreshPhase(); joyEnd(); };
+const go = () => { unlock(); if (run.phase !== 'forge') return; hsClose(); setPanel(false); $('fishX').onclick(); $('diceX').onclick(); Gm.startWave(run); hideShop(); flushEvents(); refreshPhase(); joyEnd(); };
 $('goB').onclick = go; $('go').onclick = go;
 function miniShape(t, cs) { const d = PARTS[t], sh = SHAPES[d.sh]; const w = Math.max(...sh.map(c => c[0])) + 1, h = Math.max(...sh.map(c => c[1])) + 1, g = 2;
   return `<svg width="${w * (cs + g)}" height="${h * (cs + g)}" viewBox="0 0 ${w * (cs + g)} ${h * (cs + g)}">${sh.map(([x, y]) => `<rect x="${x * (cs + g)}" y="${y * (cs + g)}" width="${cs}" height="${cs}" rx="3" fill="${d.bg}" stroke="rgba(255,232,180,.5)"/>`).join('')}<svg x="${(w * (cs + g) - cs * 1.6) / 2}" y="${(h * (cs + g) - cs * 1.6) / 2}" width="${cs * 1.6}" height="${cs * 1.6}" viewBox="0 0 100 100">${ICON[t]}</svg></svg>`; }
@@ -133,7 +143,7 @@ function drawPanel(popId) {
   bench.innerHTML = ''; run.bench.forEach((p, i) => { const s = document.createElement('div'); s.className = 'slot'; s.dataset.i = i; bench.appendChild(s); if (!p) return;
     const el = partEl(p); s.appendChild(el); const fitIt = () => { const sw = s.clientWidth - 8, k = Math.min(1, sw / Math.max(el.offsetWidth, el.offsetHeight)); el.style.transform = `translate(-50%,-50%) scale(${k})`; }; fitIt(); requestAnimationFrame(fitIt);
     el.dataset.id = p.id; if (p.id === popId) { el.classList.add('pop'); s.classList.add('new'); } bind(el, p); });
-  drawStats(); checkCombos(); world && world.applyParts(run);
+  drawStats(); checkCombos(); drawPartsBadge(); world && world.applyParts(run);
   if (run.phase === 'forge' && $('offer').classList.contains('on')) showShop();
 }
 function checkCombos() {
@@ -217,7 +227,7 @@ function flushEvents() {
     else if (e.e === 'buy') sfx.coin();
     else if (e.e === 'built') { sfx.merge(); banner(YARD[e.id].n, YARD[e.id].txt || ''); world.yardEvent('built', e.id); drawStats(); }
     else if (e.e === 'forged') { sfx.place(); world.yardEvent('forged'); toast(`Forged: ${PARTS[e.t].n}${e.l > 1 ? ' level ' + ROM[e.l] : ''}`); }
-    else if (e.e === 'deliver') { drawPanel(e.id); }
+    else if (e.e === 'deliver') { drawPanel(e.id); hint('place', 'Drag the new parts from the bench onto the grid. Tap Parts any time to see the ballista.'); }
     else if (e.e === 'repair') { hud(); }
     else if (e.e === 'bank') toast(`${e.gold} gold from the Loot Chest was added`);
     else if (e.e === 'helperGold') toast(`Your Apprentice brought in ${e.gold} gold`);
@@ -289,7 +299,7 @@ addEventListener('pointerup', (e) => { if (joy && e.pointerId === joy.id) joyEnd
 addEventListener('pointercancel', () => joyEnd());
 function yardTick(dt) {
   const v = joy || { vx: 0, vz: 0 }; if (paused || mgOpen()) return; world.moveSmith(v.vx, v.vz, dt); homeTick(dt); drawInv();
-  const id = world.atPad(), Y = run.yard; if (id !== lastPad) { padT = .12; if (lastPad === 'market' && $('offer').classList.contains('on')) hideShop(); if (id !== 'market') shopClosedAt = null; lastPad = id; if (id === 'market' && shopClosedAt !== 'market') { showShop(); sfx.click(); hint('shop', 'Buy parts here. They go to your bench below the grid.'); } }
+  const id = world.atPad(), Y = run.yard; if (id !== lastPad) { padT = .12; if (id === 'market' || id === 'ladder') setPanel(true, true); else if (panelAuto) setPanel(false); if (lastPad === 'market' && $('offer').classList.contains('on')) hideShop(); if (id !== 'market') shopClosedAt = null; lastPad = id; if (id === 'market' && shopClosedAt !== 'market') { showShop(); sfx.click(); hint('shop', 'Buy parts here. They go to your bench below the grid.'); } }
   if (!id || id === 'market') return; padT -= dt; if (padT > 0) return; padT = .07;
   let did = 0; const S0 = YARD[id];
   if (!Y.built[id]) { if (Gm.canBuild(run, id)) { did = Gm.pay(run, id, Math.max(1, Math.round(S0.cost / 18))); if (did) { world.yardEvent('pay', id); sfx.coin(); } else if (run.gold < 1 && fullT <= 0) { toast('You need more gold'); fullT = 2; } } }
@@ -308,9 +318,9 @@ const H = () => meta.home; let lastHome = null, hsFor = null;
 const icon = (k) => `<i class="ii ii-${k}"></i>`;
 let invKey = '';
 function drawInv() { const h = H(), key = JSON.stringify(h.inv); $('inv').classList.toggle('on', world.smithPos().z > YARD.bounds.fenceZ - 4 || Object.values(h.inv).some(n => n > 0)); if (key === invKey) return; invKey = key; $('inv').innerHTML = Object.keys(Hm.ITEMS).map(k => `<span>${icon(k)}${h.inv[k]}</span>`).join(''); }
-function hsOpen(id, title, sub, rows) { hsFor = id; $('hsH').textContent = title; $('hsP').textContent = sub || ''; $('hsL').innerHTML = rows.map((r, i) => `<button class="hi${r.dis ? ' dis' : ''}${r.done ? ' done' : ''}" data-i="${i}">${r.icon || ''}<span class="tx"><b>${r.n}</b><small>${r.txt || ''}</small></span>${r.price !== undefined ? `<span class="pr">${r.price}</span>` : ''}</button>`).join(''); $('hs').classList.add('on'); hsRows = rows; }
-let hsRows = []; function hsClose() { $('hs').classList.remove('on'); hsFor = null; }
-$('hsX').onclick = () => { hsClose(); lastHome = '__closed'; };
+function hsOpen(id, title, sub, rows) { hsFor = id; $('hsH').textContent = title; $('hsP').textContent = sub || ''; document.body.classList.add('hson'); $('hsL').innerHTML = rows.map((r, i) => `<button class="hi${r.dis ? ' dis' : ''}${r.done ? ' done' : ''}" data-i="${i}">${r.icon || ''}<span class="tx"><b>${r.n}</b><small>${r.txt || ''}</small></span>${r.price !== undefined ? `<span class="pr">${r.price}</span>` : ''}</button>`).join(''); $('hs').classList.add('on'); hsRows = rows; }
+let hsRows = []; function hsClose() { $('hs').classList.remove('on'); document.body.classList.remove('hson'); hsFor = null; }
+$('hsX').onclick = () => { hsClose(); };
 $('hsL').addEventListener('click', (e) => { const b = e.target.closest('.hi'); if (!b) return; const r = hsRows[+b.dataset.i]; if (r && r.go) { unlock(); r.go(); } });
 const spend = (n) => { if (!n) { sfx.no(); toast('Not enough gold'); return false; } run.gold -= n; sfx.coin(); hud(); saveMeta(); yardSave = 1; return true; };
 function seedSheet(i) {
